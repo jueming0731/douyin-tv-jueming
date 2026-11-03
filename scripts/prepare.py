@@ -16,7 +16,8 @@ def main():
  args=p.parse_args();manifest=json.loads((PATCH/'manifest.json').read_text());destination=ROOT/'work/carplay-tv-patch'
  if args.verify:verify(destination,manifest);return
  if destination.exists():p.error('Prepared tree already exists; use --verify or move it aside first.')
- if not args.apk.is_file() or sha(args.apk)!=manifest['base_apk_sha256']:p.error('Original APK missing or SHA256 does not match the recorded base.')
+ if not args.apk.is_file():p.error('Original APK missing. Run python3 scripts/fetch-base-apk.py first.')
+ if sha(args.apk)!=manifest['base_apk_sha256']:p.error('Original APK SHA256 does not match the recorded base.')
  local=ROOT/'.local';local.mkdir(exist_ok=True)
  config=json.loads((local/'toolchain.json').read_text()) if (local/'toolchain.json').exists() else {}
  java=Path(os.environ.get('JAVA_HOME',config.get('JAVA_HOME','')))/'bin/java'
