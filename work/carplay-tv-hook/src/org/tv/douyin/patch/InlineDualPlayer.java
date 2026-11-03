@@ -40,9 +40,6 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
     private static final String MANAGER = "f.b.a.a.a.q0.e.o";
     private static final String PREFS = "tv_playback", KEY = "inline_dual";
     private static final Map<Activity, InlineDualPlayer> players = new WeakHashMap<>();
-    private static final LinkedHashMap<String, Boolean> nativeOnly = new LinkedHashMap<String, Boolean>(16, .75f, true) {
-        @Override protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) { return size() > 64; }
-    };
     private static final Map<String, Boolean> capability = new HashMap<>();
     private static WeakReference<Activity> resumed = new WeakReference<>(null);
     private static boolean installed, runtimeChecked, runtimeAvailable, nativeMayBeActive = true;
@@ -64,6 +61,12 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
     private long epoch, bootDeadline, playSequence, scope;
     private boolean playing = true, serial, focusHeld, focusAllowed = true, ticking, closed;
     private Resume resume;
+    /** Shown instead of handing a feed row back to the original player. */
+    private WeakReference<Object> failedAweme = new WeakReference<>(null);
+    private String failure;
+    private static volatile String lastReason = "尚未起播";
+    private final HashMap<String, Integer> retries = new HashMap<>();
+    private android.widget.TextView status;
     private ViewTreeObserver.OnPreDrawListener veilGuard;
     private WeakReference<View> veilOwner = new WeakReference<>(null);
 
@@ -107,7 +110,6 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         activity.getApplicationContext().getSharedPreferences(PREFS, 0).edit().putBoolean(KEY, value).apply();
         InlineDualPlayer player = players.get(activity);
         if (!value) { if (player != null) player.handBackToNative(true); return; }
-        synchronized (nativeOnly) { nativeOnly.clear(); }
         QualityPolicy.applyCurrentQuality();
     }
 
@@ -119,7 +121,14 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         if (player != null) { player.closed = true; player.teardown(); }
     }
 
-    private boolean owning() { return !closed && (foreground != null || boot != null); }
+    private boolean owning() {
+        if (closed) return false;
+        if (foreground != null || boot != null) return true;
+        Object failed = failedAweme.get(); View feed = pager.get();
+        return failed != null && feed != null && feed.isShown() && current(feed, failed);
+    }
+    /** Short reason the selected row is not (yet) shown by the dual player; HUD diagnostics only. */
+    static String reason() { return lastReason; }
 
     // ---------------------------------------------------------------- native play gate
 
@@ -137,7 +146,6 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
                     InlineDualPlayer player = players.get(activity);
                     if (player == null || player.closed) { player = new InlineDualPlayer(activity); players.put(activity, player); }
                     accepted = player.interceptPlay(aweme, position, attach, speed);
-                    if (!accepted) player.yieldTo(aweme);
                 }
             } catch (RuntimeException unavailable) { Log.w(TAG, "intercept unavailable " + unavailable.getClass().getSimpleName()); accepted = false; }
             if (!accepted) nativeMayBeActive = true;
@@ -164,43 +172,58 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         } catch (Exception unavailable) { return false; }
     }
 
-    /** Main thread, inside native w(). Returns true only when this player will own the row. */
+    /** Main thread, inside native w(). Every short-video page row is owned here; nothing is handed
+     * back to the original player. Only plays that do not belong to a pager page (live, ads) pass. */
     private boolean interceptPlay(Object aweme, int position, String attach, float speed) throws RuntimeException {
-        if (!runtimeAvailable()) return false;
         String id;
         try { id = (String) NativePlaybackSource.call(aweme, "getAid"); } catch (Exception e) { return false; }
         if (id == null || id.isEmpty()) return false;
-        synchronized (nativeOnly) { if (nativeOnly.containsKey(id)) return false; }
-        View feed = TvControls.feedPager(activity);
-        if (feed == null || !(feed.getParent() instanceof FrameLayout) || !isSelected(feed, aweme) || !textureHolder(feed, aweme)) return false;
+        View feed = findFeed(activity, aweme);
+        if (feed == null) { lastReason = "不是短视频页面"; return false; }
+        String problem = null;
+        NativePlaybackSource source = null;
         long readiness = MediaSourceResolver.currentReadinessScope();
-        NativePlaybackSource source = known.get(id);
-        if (source == null || source.aweme != aweme || source.scope != readiness) {
-            try { source = MediaSourceResolver.nativePlayerSource(aweme, readiness); } catch (Exception unavailable) { source = null; }
+        if (!runtimeAvailable()) problem = "内置 Exo 内核不可用";
+        else if (!(feed.getParent() instanceof FrameLayout)) problem = "页面结构不支持";
+        else {
+            source = known.get(id);
+            if (source == null || source.aweme != aweme || source.scope != readiness) source = resolve(aweme, readiness);
+            if (source == null) problem = sourceProblem(aweme);
         }
-        if (source == null) return false;
-        try { source.requireCurrent(); } catch (Exception stale) { return false; }
         // Mirror native w() bookkeeping (o.b/c/d/e) without starting the native decoder.
         try {
             Class<?> type = Class.forName(MANAGER);
             type.getField("b").set(null, aweme); type.getField("c").set(null, id);
             type.getField("d").set(null, attach); type.getField("e").setFloat(null, speed);
-        } catch (ReflectiveOperationException unavailable) { return false; }
+        } catch (ReflectiveOperationException unavailable) { problem = problem == null ? "原播放管理器不兼容" : problem; }
         boolean play = !QualityPolicy.consumePendingPause(aweme);
         long start = Math.max(0, position);
         Resume token = resume;
         if (token != null && token.aweme.get() == aweme) { start = Math.max(start, token.position); play = play && token.playing; }
         resume = null;
         final NativePlaybackSource chosen = source; final View host = feed; final long sequence = ++playSequence;
-        final long at = start; final boolean resumePlaying = play;
+        final long at = start; final boolean resumePlaying = play; final String reason = problem;
         scope = readiness;
-        ui.post(() -> { if (!closed && sequence == playSequence) play(host, chosen, at, resumePlaying); });
+        ui.post(() -> {
+            if (closed || sequence != playSequence) return;
+            if (reason != null) { if (attach(host)) showFailure(aweme, reason); else toast(reason); return; }
+            play(host, chosen, at, resumePlaying);
+        });
         return true;
     }
 
-    /** A row native will play: release our decoders first so at most one path decodes. */
-    private void yieldTo(Object aweme) {
-        if (owning()) { Log.i(TAG, "yield_to_native"); teardown(); }
+    private static NativePlaybackSource resolve(Object aweme, long readiness) {
+        try { return MediaSourceResolver.nativePlayerSource(aweme, readiness); } catch (Exception unavailable) { return null; }
+    }
+    private static String sourceProblem(Object aweme) {
+        if (MediaSourceResolver.restrictedForPlayer(aweme)) return "该作品当前不可播放";
+        try {
+            Object video = NativePlaybackSource.call(aweme, "getVideo"); if (video == null) return "没有视频信息";
+            Object address = NativePlaybackSource.call(video, "getProperPlayAddr"); if (address == null) return "没有播放地址";
+            Object type = NativePlaybackSource.call(address, "getSourceType");
+            if (!"URL_MP4".equals(String.valueOf(type))) return "格式 " + type + " 暂不支持";
+        } catch (Exception unavailable) { return "播放源读取失败"; }
+        return "播放源暂不可用";
     }
 
     private void onNativeStop(String id) {
@@ -210,9 +233,9 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         // (tab/grid/detail/background) releases our decoders.
         ui.postDelayed(() -> {
             if (closed || sequence != playSequence || !owning()) return;
-            View feed = TvControls.feedPager(activity);
+            View feed = pager.get();
             NativeExoSlot owner = foreground != null ? foreground : boot;
-            if (feed != null && owner != null && feed == pager.get() && isSelected(feed, owner.source.aweme)) return;
+            if (feed != null && owner != null && feed.isShown() && current(feed, owner.source.aweme)) return;
             Log.i(TAG, "native_stop_release");
             teardown();
         }, 400);
@@ -221,7 +244,8 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
     // ---------------------------------------------------------------- playback flow
 
     private void play(View host, NativePlaybackSource source, long position, boolean play) {
-        if (!attach(host)) { handBack(source.aweme); return; }
+        if (!attach(host)) { toast("页面结构不支持双播放器"); return; }
+        clearFailure();
         known.put(source.id, source); trimKnown(source);
         NativeExoSlot owner = foreground != null ? foreground : boot;
         if (owner != null && owner.source.id.equals(source.id)) {
@@ -239,7 +263,7 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
     }
 
     private void bootAfterNative(NativePlaybackSource source, long position, boolean play) {
-        if (!releaseSlots()) { handBack(source.aweme); return; }
+        if (!releaseSlots()) Log.w(TAG, "previous release reported failure; continuing");
         playing = play;
         final long generation = ++epoch;
         Runnable start = () -> { if (!closed && generation == epoch) boot(source, position); };
@@ -262,7 +286,7 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
             boot.prepare();
             startTicking();
             Log.i(TAG, "boot positionMs=" + position);
-        } catch (Exception unavailable) { handBack(source.aweme); }
+        } catch (Exception unavailable) { retryOrFail(source.aweme, "解码器创建失败"); }
     }
 
     @Override public void ready(NativeExoSlot slot, long frame) {
@@ -270,6 +294,7 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         try { slot.source.requireCurrent(); } catch (Exception stale) { failed(slot); return; }
         if (slot == boot) {
             boot = null; foreground = slot; slot.source.startPositionMs = 0; serial = false;
+            retries.remove(slot.source.id); clearFailure(); lastReason = "";
             coordinator = new PlaybackHandoff(this, this, SystemClock::uptimeMillis, 500, 250);
             foregroundTicket = coordinator.adopt(item(slot.source), slot, playing);
             present(foregroundTicket, slot, slot.background());
@@ -284,7 +309,7 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
 
     @Override public void failed(NativeExoSlot slot) {
         if (closed || !slots.contains(slot)) return;
-        if (slot == boot || slot == foreground) { Log.w(TAG, "foreground_failed"); handBack(slot.source.aweme); return; }
+        if (slot == boot || slot == foreground) { Log.w(TAG, "foreground_failed"); retryOrFail(slot.source.aweme, "解码失败"); return; }
         serial = true;
         if (coordinator != null) coordinator.unavailable(slot.ticket, Failure.RESOURCE_LIMIT);
     }
@@ -303,9 +328,9 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
 
     private final Runnable tick = new Runnable() { public void run() {
         if (closed || !owning()) { ticking = false; return; }
-        if (boot != null && SystemClock.uptimeMillis() > bootDeadline) { Log.w(TAG, "boot_timeout"); handBack(boot.source.aweme); ticking = false; return; }
+        if (boot != null && SystemClock.uptimeMillis() > bootDeadline) { Log.w(TAG, "boot_timeout"); ticking = false; retryOrFail(boot.source.aweme, "8 秒内没有出画面"); return; }
         NativeExoSlot owner = foreground != null ? foreground : boot;
-        try { owner.source.requireCurrent(); } catch (Exception stale) { handBack(owner.source.aweme); ticking = false; return; }
+        try { owner.source.requireCurrent(); } catch (Exception stale) { ticking = false; retryOrFail(owner.source.aweme, "播放源已过期"); return; }
         if (foreground != null) { foreground.refit(); if (veilOwner.get() == null && coordinator != null && coordinator.ownsForeground(foregroundTicket)) veil(foreground.source.aweme); }
         if (coordinator != null) {
             coordinator.tick();
@@ -406,7 +431,11 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
 
     @Override public void fatal(Failure reason) {
         Log.w(TAG, "fatal " + reason);
-        ui.post(() -> { if (!closed) handBackToNative(true); });
+        ui.post(() -> {
+            if (closed) return;
+            NativeExoSlot owner = foreground != null ? foreground : boot;
+            if (owner != null) retryOrFail(owner.source.aweme, "播放器状态异常"); else teardown();
+        });
     }
 
     private void recordForeground() {
@@ -428,6 +457,7 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         @Override public boolean paused() { InlineDualPlayer p = p(); return p != null && !p.playing; }
         @Override public boolean toggle() {
             InlineDualPlayer p = p(); if (p == null) return false;
+            if (p.foreground == null && p.boot == null) { p.retryFailed(); return true; } // 确定键重试
             p.playing = !p.playing; if (p.coordinator != null) p.coordinator.setPlaying(p.playing);
             return true;
         }
@@ -440,11 +470,11 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
             try {
                 MediaSourceResolver.invalidateWindow();
                 NativePlaybackSource source = MediaSourceResolver.nativePlayerSource(aweme, MediaSourceResolver.currentReadinessScope());
-                if (source == null) { p.handBack(aweme); return true; }
+                if (source == null) { p.showFailure(aweme, sourceProblem(aweme)); return true; }
                 p.scope = source.scope; p.known.clear(); p.known.put(source.id, source);
                 p.bootAfterNative(source, position, p.playing);
                 return true;
-            } catch (Exception unavailable) { p.handBack(aweme); return true; }
+            } catch (Exception unavailable) { p.showFailure(aweme, "画质切换失败"); return true; }
         }
         @Override public String technicalInfo() {
             InlineDualPlayer p = p(); NativeExoSlot slot = p == null ? null : p.foreground;
@@ -453,6 +483,7 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
             QualityPolicy.SourceInfo info = d == null ? null : d.selected;
             String fps = info != null && info.fps > 0 ? info.fps + " fps" : "— fps";
             String bits = info != null && info.bitsPerSecond > 0 ? String.format(Locale.ROOT, "%.1f Mbps", info.bitsPerSecond / 1000000d) : "— Mbps";
+            if (slot == null) return "双播放器 · " + (p == null || p.failure == null ? "准备中" : p.failure);
             return size + " · 源 " + fps + " · " + bits + " · 双播放器";
         }
     };
@@ -492,34 +523,66 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         // Native onResume may itself re-issue w() for the same row; that path wins if it arrives.
         ui.postDelayed(() -> {
             if (closed || owning() || sequence != playSequence || !isEnabled(activity)) return;
-            Object aweme = token.aweme.get(); View feed = TvControls.feedPager(activity);
-            if (aweme == null || feed == null || !isSelected(feed, aweme)) return;
-            try {
-                NativePlaybackSource source = MediaSourceResolver.nativePlayerSource(aweme, MediaSourceResolver.currentReadinessScope());
-                if (source == null) { handBack(aweme); return; }
-                scope = source.scope; known.put(source.id, source);
-                if (!attach(feed)) { handBack(aweme); return; }
-                bootAfterNative(source, token.position, token.playing);
-            } catch (Exception unavailable) { handBack(aweme); }
+            Object aweme = token.aweme.get(); View feed = aweme == null ? null : findFeed(activity, aweme);
+            if (aweme == null || feed == null) return;
+            if (!attach(feed)) return;
+            NativePlaybackSource source = resolve(aweme, MediaSourceResolver.currentReadinessScope());
+            if (source == null) { showFailure(aweme, sourceProblem(aweme)); return; }
+            scope = source.scope; known.put(source.id, source);
+            bootAfterNative(source, token.position, token.playing);
         }, 300);
     }
 
     // ---------------------------------------------------------------- hand back / teardown
 
-    /** This row cannot be played here: release ours and let the original player play it. */
-    private void handBack(Object aweme) {
+    /** One automatic retry with a freshly resolved source, then a visible failure. Never native. */
+    private void retryOrFail(Object aweme, String reason) {
         long position = foreground != null && foreground.source.aweme == aweme ? foreground.position() : 0;
-        try { String id = (String) NativePlaybackSource.call(aweme, "getAid"); synchronized (nativeOnly) { nativeOnly.put(id, Boolean.TRUE); } } catch (Exception ignored) {}
-        teardown();
-        startNative(aweme, position);
+        String id; try { id = (String) NativePlaybackSource.call(aweme, "getAid"); } catch (Exception e) { id = ""; }
+        int count = retries.containsKey(id) ? retries.get(id) : 0;
+        releaseSlots();
+        if (count >= 1) { showFailure(aweme, reason); return; }
+        retries.put(id, count + 1);
+        lastReason = reason + "，重试中";
+        final long generation = ++epoch; final long at = position;
+        ui.postDelayed(() -> {
+            if (closed || epoch != generation) return;
+            View feed = findFeed(activity, aweme); if (feed == null || !attach(feed)) return;
+            NativePlaybackSource source = resolve(aweme, MediaSourceResolver.currentReadinessScope());
+            if (source == null) { showFailure(aweme, sourceProblem(aweme)); return; }
+            scope = source.scope; known.clear(); known.put(source.id, source);
+            bootAfterNative(source, at, playing);
+        }, 300);
     }
+
+    private void showFailure(Object aweme, String reason) {
+        releaseSlots(); unveil();
+        failedAweme = new WeakReference<>(aweme); failure = reason; lastReason = reason;
+        Log.w(TAG, "failure " + reason);
+        if (container != null) {
+            if (status == null) {
+                status = new android.widget.TextView(activity); status.setTextColor(0xffffffff); status.setTextSize(18);
+                status.setGravity(android.view.Gravity.CENTER); status.setShadowLayer(4, 0, 1, 0xff000000);
+            }
+            if (status.getParent() != container) { if (status.getParent() instanceof ViewGroup) ((ViewGroup) status.getParent()).removeView(status); container.addView(status, new FrameLayout.LayoutParams(-1, -1)); }
+            status.setText("双播放器无法播放：" + reason + "\n按确定重试，上下键切换"); status.setVisibility(View.VISIBLE); status.bringToFront();
+        }
+        toast("双播放器无法播放：" + reason);
+    }
+    private void clearFailure() { failedAweme = new WeakReference<>(null); failure = null; if (status != null) status.setVisibility(View.GONE); }
+    private void retryFailed() {
+        Object aweme = failedAweme.get(); if (aweme == null) return;
+        try { retries.remove((String) NativePlaybackSource.call(aweme, "getAid")); } catch (Exception ignored) {}
+        clearFailure(); retryOrFail(aweme, "重试");
+    }
+    private void toast(String text) { try { android.widget.Toast.makeText(activity, text, android.widget.Toast.LENGTH_SHORT).show(); } catch (RuntimeException ignored) {} }
 
     /** Settings off / fatal: original single player resumes the selected row. */
     private void handBackToNative(boolean restart) {
         NativeExoSlot owner = foreground != null ? foreground : boot;
         Object aweme = owner == null ? null : owner.source.aweme;
         long position = foreground != null ? foreground.position() : 0;
-        teardown();
+        teardown(); clearFailure();
         if (restart && aweme != null) startNative(aweme, position);
     }
 
@@ -528,8 +591,8 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         boolean wasPlaying = playing;
         ui.post(() -> {
             try {
-                View feed = TvControls.feedPager(activity);
-                if (feed == null || !isSelected(feed, aweme)) return;
+                View feed = findFeed(activity, aweme);
+                if (feed == null) return;
                 Class<?> type = Class.forName(MANAGER);
                 Object manager = type.getField("p").get(null);
                 String attach = String.valueOf(type.getField("d").get(null)); float speed = type.getField("e").getFloat(null);
@@ -546,7 +609,7 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         if (audio != null) audio.abandonAudioFocus(focus);
         focusHeld = false; predicted = null; known.clear();
         if (container != null && container.getParent() instanceof ViewGroup) ((ViewGroup) container.getParent()).removeView(container);
-        container = null; pager = new WeakReference<>(null);
+        container = null; status = null; pager = new WeakReference<>(null);
     }
 
     private boolean releaseSlots() {
@@ -612,6 +675,29 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
 
     // ---------------------------------------------------------------- native reflection helpers
 
+    /** VideoControlViewHolder bind hook: keep native TextureView mode while dual playback is on,
+     * since a SurfaceView would punch through the container drawn behind the page. */
+    public static boolean useSurfaceView(boolean nativeChoice) { return nativeChoice && !isEnabled(null); }
+
+    /** The ViewPager2 whose CURRENT page is bound to this Aweme, anywhere in the Activity. */
+    private static View findFeed(Activity activity, Object aweme) {
+        View root = activity.getWindow() == null ? null : activity.getWindow().getDecorView();
+        return findFeed(root, aweme);
+    }
+    private static View findFeed(View view, Object aweme) {
+        if (view == null || view.getVisibility() != View.VISIBLE) return null;
+        if ("androidx.viewpager2.widget.ViewPager2".equals(view.getClass().getName())) return current(view, aweme) ? view : null;
+        if (view instanceof ViewGroup) { ViewGroup g = (ViewGroup) view; for (int i = 0; i < g.getChildCount(); i++) { View found = findFeed(g.getChildAt(i), aweme); if (found != null) return found; } }
+        return null;
+    }
+    private static boolean current(View feed, Object aweme) {
+        try {
+            Object holder = holder(feed, aweme); if (holder == null) return false;
+            int position = ((Number) holder.getClass().getMethod("getAdapterPosition").invoke(holder)).intValue();
+            return position == currentItem(feed);
+        } catch (Exception e) { return false; }
+    }
+
     private static boolean runtimeAvailable() {
         if (!runtimeChecked) {
             runtimeChecked = true;
@@ -646,15 +732,6 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
             catch (NoSuchMethodException other) { /* not a video page */ }
         }
         return null;
-    }
-    /** TextureView pages only: a SurfaceView would punch through the container behind it. */
-    private static boolean textureHolder(View feed, Object aweme) {
-        try {
-            Object holder = holder(feed, aweme); if (holder == null) return false;
-            Object texture = field(holder, "t"), surface = field(holder, "p");
-            if (!(texture instanceof TextureView)) return false;
-            return !(surface instanceof View) || ((View) surface).getVisibility() != View.VISIBLE;
-        } catch (Exception e) { return false; }
     }
     private static Object field(Object object, String name) throws Exception {
         for (Class<?> type = object.getClass(); type != null; type = type.getSuperclass()) {

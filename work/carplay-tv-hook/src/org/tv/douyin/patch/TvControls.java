@@ -289,6 +289,7 @@ public final class TvControls {
         if(hud==null)return;
         String info=menuHasVideo?QualityPolicy.technicalInfo():"—  ·  — fps  ·  — Mbps";
         String fallback=menuHasVideo?QualityPolicy.fallbackReason():"";
+        if(menuHasVideo&&!InlineDualPlayer.owns(activity)&&InlineDualPlayer.isEnabled(activity))fallback=(fallback.isEmpty()?"":fallback+"\n")+"未接管双播放器："+InlineDualPlayer.reason();
         hud.update(fallback.isEmpty()?info:info+"\n"+fallback);
         hud.setVisibility(menuOpen()?View.VISIBLE:View.GONE);
     }
