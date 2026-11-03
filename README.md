@@ -30,6 +30,14 @@
 
 ## 构建
 
+原始 `Carplay.apk` 现保存在仓库的私有 Release `build-inputs-tv6.7` 中。首次使用云端或其他电脑构建时，先使用有仓库访问权限的 GitHub CLI 下载并校验文件。
+
+```bash
+python3 scripts/fetch-base-apk.py
+```
+
+云端完整构建可使用 `TV_UNSIGNED=1` 输出未签名 APK。工具配置、还原及后续签名步骤见[构建与验证](docs/构建与验证.md)。
+
 本机工具已配置。换机器后先按[构建说明](docs/构建与验证.md)提供原 APK、原签名密钥、JDK 17、Android SDK 与 apktool 3.0.3。
 
 ```bash
