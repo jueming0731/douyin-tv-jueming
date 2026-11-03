@@ -1,0 +1,1 @@
+package com.google.android.exoplayer2.upstream.cache;public class CacheDataSource {public boolean closed;public void close(){closed=true;}public static class Factory {public CacheDataSource createDataSource(){return new CacheDataSource();}}}

@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.tv.douyin.harness" android:versionCode="6" android:versionName="1.5-test">
+  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="28" />
+  <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+  <application android:label="TV转场验证 · 独立测试" android:theme="@android:style/Theme.Material.NoActionBar" android:hardwareAccelerated="true" android:debuggable="true" android:allowBackup="false">
+    <activity android:name=".HarnessActivity" android:screenOrientation="landscape" android:configChanges="orientation|screenSize|keyboardHidden" android:exported="true" android:launchMode="singleTop">
+      <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /><category android:name="android.intent.category.LEANBACK_LAUNCHER" /></intent-filter>
+    </activity>
+    <activity android:name="com.ss.android.ugc.aweme.carplay.profile.CarPlayUserProfileActivity" android:screenOrientation="landscape" />
+    <activity android:name="org.tv.douyin.harness.AuthorVideoActivity" android:screenOrientation="landscape" />
+  </application>
+</manifest>

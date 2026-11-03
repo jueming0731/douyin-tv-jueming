@@ -1,0 +1,38 @@
+# Local artifacts, signing identity, captures and machine paths
+.local/
+outputs/
+*.apk
+*.apk.idsig
+*.keystore
+*.jks
+*.dmg
+*.so
+*.dex
+*.class
+*.webm
+*.mp4
+*.har
+.env
+.env.*
+!.env.example
+.DS_Store
+# Restored third-party base and external tool aliases
+work/carplay-tv-patch/
+work/android-sdk
+work/toolchains/
+work/douyin-lite/
+work/gradle-cache/
+# Generated Java/Gradle/test output
+.gradle/
+build/
+__pycache__/
+pycache/
+*-classes/
+work/carplay-tv-hook/build-*/
+work/carplay-tv-hook/repack-*/
+work/carplay-tv-hook/source-manifest-*.json
+work/carplay-tv-hook/signature-*.log
+work/carplay-tv-hook/badging-*.txt
+work/carplay-tv-hook/quality-research/tv6/test-results.*
+work/carplay-tv-emulator-harness-tv6.7/evidence/
+work/carplay-tv-emulator-harness-tv6.7/assets/samples/

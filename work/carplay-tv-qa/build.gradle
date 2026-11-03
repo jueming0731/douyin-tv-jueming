@@ -1,0 +1,48 @@
+plugins { id 'java' }
+java { sourceCompatibility=JavaVersion.VERSION_1_8; targetCompatibility=JavaVersion.VERSION_1_8 }
+sourceSets { main { java { srcDir '../carplay-tv-hook/src' } } }
+dependencies {
+ compileOnly files('../android-sdk/platforms/android-34/android.jar')
+ testImplementation 'junit:junit:4.13.2'
+ testImplementation 'org.robolectric:robolectric:4.16'
+ testImplementation files('../android-sdk/platforms/android-34/android.jar')
+}
+test {
+ dependsOn 'packageTvAssets'
+ maxHeapSize = '2g'
+ systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+ testLogging { events 'passed','skipped','failed'; exceptionFormat 'full' }
+}
+
+// Android 30 AssetManager accepts ZIP/APK asset paths, not a loose filesystem
+// directory. Preserve the exact production bytes for native font rendering.
+tasks.register('packageTvAssets', Zip) {
+ archiveFileName = 'tv-assets.apk'
+ destinationDirectory = layout.buildDirectory.dir('fixtures')
+ from('../carplay-tv-patch/assets/tv') { into 'assets/tv' }
+}
+
+// Java-only harness: expose AndroidX test AAR classes without rebuilding an APK.
+import org.gradle.api.artifacts.transform.TransformAction
+import org.gradle.api.artifacts.transform.TransformOutputs
+import org.gradle.api.artifacts.transform.TransformParameters
+import org.gradle.api.artifacts.transform.InputArtifact
+import org.gradle.api.artifacts.type.ArtifactTypeDefinition
+import org.gradle.api.file.FileSystemLocation
+import org.gradle.api.provider.Provider
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+abstract class AarClasses implements TransformAction<TransformParameters.None> {
+ @InputArtifact @PathSensitive(PathSensitivity.NAME_ONLY)
+ abstract Provider<FileSystemLocation> getInputArtifact()
+ void transform(TransformOutputs outputs) {
+  def output = outputs.file('classes.jar')
+  new java.util.zip.ZipFile(inputArtifact.get().asFile).withCloseable { zip ->
+   def entry = zip.getEntry('classes.jar')
+   zip.getInputStream(entry).withCloseable { source -> output.withOutputStream { target -> target << source } }
+  }
+ }
+}
+dependencies { registerTransform(AarClasses) { from.attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE,'aar');to.attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE,'jar') } }
+configurations.testCompileClasspath.attributes.attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE,'jar')
+configurations.testRuntimeClasspath.attributes.attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE,'jar')

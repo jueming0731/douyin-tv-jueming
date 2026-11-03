@@ -1,0 +1,3 @@
+package android.view;import android.graphics.Bitmap;import android.os.Handler;import java.util.*;
+public final class PixelCopy {public static final int SUCCESS=0,ERROR_SOURCE_NO_DATA=3;public interface OnPixelCopyFinishedListener{void onPixelCopyFinished(int result);}public static final List<OnPixelCopyFinishedListener> pending=new ArrayList<>();public static int requests;public static Bitmap last;
+ public static void request(SurfaceView surface,Bitmap bitmap,OnPixelCopyFinishedListener callback,Handler handler){requests++;last=bitmap;pending.add(callback);}public static void complete(int result){pending.remove(0).onPixelCopyFinished(result);}}

@@ -1,0 +1,2 @@
+package bb;import java.io.*;
+public class e0 implements Closeable {public final int j;public final g0 t;public final s p=new s();public boolean closed;public e0(int status,String body){j=status;t=new g0(body);}public e0(int status,String body,String contentType,String contentRange){this(status,body);p.values.put("Content-Type",contentType);p.values.put("Content-Range",contentRange);}public void close(){closed=true;}}

@@ -1,0 +1,227 @@
+{
+  "observed_at_local": "2026-11-02 22:28-22:34 Asia/Shanghai",
+  "source": "User-authorized logged-in Chrome, normal recommendation navigation; CDP request/response events and native DevTools Preview",
+  "scope": "Read-only investigation in an agent-created tab; no account changes or TV access",
+  "request": {
+    "method": "GET",
+    "origin": "https://www.douyin.com",
+    "path": "/aweme/v1/web/tab/feed/",
+    "status": 200,
+    "content_type": "application/json",
+    "observed_query_names": [
+      "device_platform",
+      "aid",
+      "channel",
+      "filterGids",
+      "tag_id",
+      "share_aweme_id",
+      "live_insert_type",
+      "count",
+      "refresh_index",
+      "video_type_select",
+      "aweme_pc_rec_raw_data",
+      "globalwid",
+      "pull_type",
+      "min_window",
+      "free_right",
+      "view_count",
+      "plug_block",
+      "ug_source",
+      "creative_id",
+      "pc_client_type",
+      "pc_libra_divert",
+      "support_h265",
+      "support_dash",
+      "webcast_sdk_version",
+      "webcast_version_code",
+      "version_code",
+      "version_name",
+      "cookie_enabled",
+      "screen_width",
+      "screen_height",
+      "browser_language",
+      "browser_platform",
+      "browser_name",
+      "browser_version",
+      "browser_online",
+      "engine_name",
+      "engine_version",
+      "os_name",
+      "os_version",
+      "cpu_core_num",
+      "device_memory",
+      "platform",
+      "downlink",
+      "effective_type",
+      "round_trip_time",
+      "webid",
+      "verifyFp",
+      "fp",
+      "msToken",
+      "a_bogus",
+      "uifid",
+      "timestamp",
+      "x-secsdk-web-signature"
+    ],
+    "request_will_be_sent_header_names": [
+      "Accept",
+      "Referer",
+      "User-Agent",
+      "sec-ch-ua",
+      "sec-ch-ua-mobile",
+      "sec-ch-ua-platform"
+    ],
+    "header_coverage_note": "This event is not a complete wire-header capture. No claim that Cookie or other browser-added headers are absent. Parameter presence does not prove each parameter is mandatory."
+  },
+  "response_preview": {
+    "status_code": 0,
+    "has_more": 1,
+    "aweme_list_count": 8,
+    "item_fields_observed": [
+      "aweme_id",
+      "aweme_type",
+      "aweme_control",
+      "status",
+      "video",
+      "video_control",
+      "statistics",
+      "user_digged",
+      "collect_stat"
+    ],
+    "sample_1": {
+      "status": {
+        "allow_share": true,
+        "in_reviewing": false,
+        "is_delete": false,
+        "is_prohibited": false,
+        "private_status": 0
+      },
+      "representation_count": 5,
+      "gear_names": [
+        "normal_720_0",
+        "720_1_2",
+        "low_720_0",
+        "720_2_2",
+        "720_3_2"
+      ],
+      "first_representation": {
+        "gear_name": "normal_720_0",
+        "width": 720,
+        "height": 1280,
+        "fps": 30,
+        "bit_rate": 482007,
+        "format": "mp4",
+        "is_h265": 0,
+        "url_list_count": 3,
+        "url_list_hosts_in_order": [
+          "v11-weba.douyinvod.com",
+          "v26-web.douyinvod.com",
+          "www.douyin.com"
+        ],
+        "last_url_path": "/aweme/v1/play/"
+      }
+    },
+    "sample_2": {
+      "video_width": 1920,
+      "video_height": 1080,
+      "representation_count": 22,
+      "first_representation": {
+        "gear_name": "normal_1080_0",
+        "fps": 30,
+        "bit_rate": 965317,
+        "format": "mp4"
+      },
+      "second_representation": {
+        "gear_name": "normal_1080_0",
+        "fps": 30,
+        "bit_rate": 906065,
+        "format": "dash"
+      },
+      "other_observed_formats": [
+        "mp4",
+        "dash"
+      ],
+      "other_observed_gear_families": [
+        "720",
+        "540"
+      ],
+      "includes_h265": true
+    }
+  },
+  "decoded_dom_sample_from_earlier_observation": {
+    "video_width": 960,
+    "video_height": 720,
+    "ready_state": 4,
+    "quality_ui": "智能"
+  },
+  "limits": [
+    "The successful initial request event and later Preview batch are separate normal requests to the same path.",
+    "Only two entries of one 8-item batch were structurally inspected; no stable pagination contract or universal resolution guarantee was established.",
+    "Raw CDP getResponseBody was unavailable while Browser Use was resolving a paused document response; native DevTools Preview was used instead.",
+    "No full HAR, cookie values, tokens, signatures, user IDs, full signed media URLs, or raw feed bodies were saved.",
+    "No signature synthesis, authentication bypass, cookie transplantation, native web-session integration, or TV playback test was performed.",
+    "Normal page operation produces its own telemetry; the agent did not submit likes, favorites, comments, follows, or account changes.",
+    "The earlier 720-only representation list is only that captured response under the then-current context; no manual maximum-quality check was performed on that same first sample."
+  ],
+  "cleanup": "Native DevTools closed and only the agent-created research tab closed.",
+  "manual_quality_comparison": {
+    "observed_at_local": "2026-11-02 22:38-22:41 Asia/Shanghai",
+    "same_video_no_navigation": true,
+    "initial_setting": "智能",
+    "initial_decoded_dimensions": [
+      1920,
+      1080
+    ],
+    "observed_menu": [
+      "超清 2K",
+      "高清 1080P",
+      "高清 720P",
+      "标清 540P",
+      "智能"
+    ],
+    "manual_2k_decoded_dimensions": [
+      2560,
+      1440
+    ],
+    "manual_2k_ready_state": 4,
+    "media_response": {
+      "host": "v26-web-prime.douyinvod.com",
+      "status": 206,
+      "mime_type": "video/mp4"
+    },
+    "manual_1080p_decoded_dimensions": [
+      1920,
+      1080
+    ],
+    "manual_1080p_ready_state": 4,
+    "restored_setting": "智能",
+    "tab_closed": true,
+    "scope_note": "This is a new comparison sample, not the earlier 720-only response sample. Initial response entries and intelligent playback cannot establish the maximum available source; quality menu and actual manual playback must be verified."
+  },
+  "four_k_followup": {
+    "date": "2026-11-02",
+    "query": "4K风景",
+    "method": "Normal logged-in web search, opened visible results, inspected quality menus; titles not treated as resolution evidence",
+    "samples": [
+      {
+        "title_prefix": "4K纯享西藏极致风光",
+        "highest_visible_manual_option": "高清 1080P",
+        "decoded_dimensions": [
+          1920,
+          1080
+        ]
+      },
+      {
+        "title_prefix": "Inspire 3 8K极限画质下的挪威之夜",
+        "highest_visible_manual_option": "超清 2K",
+        "manual_2k_decoded_dimensions": [
+          2560,
+          1440
+        ],
+        "ready_state": 4
+      }
+    ],
+    "conclusion": "No 3840x2160 source verified in these two web samples. This is not proof that Douyin has no 4K sources. Earlier public supplemental 2880x2160 is 2160p but not landscape UHD3840x2160.",
+    "cleanup": "Restored intelligent quality on current video and closed agent research tab."
+  }
+}

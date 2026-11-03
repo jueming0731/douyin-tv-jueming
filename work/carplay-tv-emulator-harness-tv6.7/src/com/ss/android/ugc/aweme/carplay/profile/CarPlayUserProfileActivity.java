@@ -1,0 +1,11 @@
+package com.ss.android.ugc.aweme.carplay.profile;
+import android.app.Activity;import android.os.Bundle;import android.view.*;import android.widget.*;import android.content.Intent;import org.tv.douyin.patch.*;
+/** Local author-list fixture. No remote user identity or requests. */
+public final class CarPlayUserProfileActivity extends Activity {
+ private AuthorContent content;
+ @Override public void onCreate(Bundle state){super.onCreate(state);getWindow().getDecorView().setSystemUiVisibility(5894);LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(0xff101217);TextView title=new TextView(this);title.setText("作者作品 · 本地交互测试\n方向键选择 · 确定打开 · 返回回到原视频");title.setTextColor(-1);title.setTextSize(24);root.addView(title);ScrollView scroll=new ScrollView(this);scroll.setId(ProfileActions.PAGER_ID);LinearLayout rows=new LinearLayout(this);rows.setOrientation(1);scroll.addView(rows);for(int row=0;row<8;row++){LinearLayout line=new LinearLayout(this);for(int col=0;col<3;col++){final int index=row*3+col;Button button=new Button(this);button.setText("作品 "+index);button.setOnClickListener(v->{org.tv.douyin.harness.HarnessActivity.trace("author_fixture_open="+index);startActivity(new Intent(this,org.tv.douyin.harness.AuthorVideoActivity.class));});line.addView(button,new LinearLayout.LayoutParams(0,180,1));}rows.addView(line);}root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);content=new AuthorContent(this);root.getViewTreeObserver().addOnGlobalLayoutListener(()->content.refresh());}
+ @Override public boolean dispatchKeyEvent(KeyEvent e){return content!=null&&content.key(e)||super.dispatchKeyEvent(e);}
+ @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused&&content!=null){content.refresh();View v=getWindow().getDecorView().findFocus();org.tv.douyin.harness.HarnessActivity.trace("author_fixture_focus="+(v instanceof TextView?((TextView)v).getText():"none"));}}
+ @Override protected void onPause(){if(content!=null)content.release();super.onPause();}
+ @Override protected void onDestroy(){if(content!=null)content.release();ModalNavigation.release(this);super.onDestroy();}
+}

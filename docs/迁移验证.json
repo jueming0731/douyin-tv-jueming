@@ -1,0 +1,45 @@
+{
+  "generated_at": "2026-11-03T09:45:18.839044+08:00",
+  "scope": "Migration integrity and offline regression only; no TV/device operations",
+  "copied_original_files": 373,
+  "unchanged_production_java_files": 38,
+  "intentional_migration_edits": [
+    "work/carplay-tv-hook/tests/MediaSourceResolverTest.java",
+    "work/carplay-tv-hook/build-offline.sh",
+    "work/carplay-tv-qa/run-tests.sh",
+    "work/carplay-tv-hook/README.md"
+  ],
+  "prepared_tree_verified_files": 60901,
+  "patchset_counts": {
+    "patch": 69,
+    "copy": 60829,
+    "overlay": 3
+  },
+  "offline_build": "passed",
+  "build_validation": {
+    "installed_candidate_sha256": "ab1f4ddf5fb30f66338034eef47a25de7e11d8aa9654ab3abf8539a648e71b9a",
+    "migration_build_sha256": "063ffe9478fa5141ea7fd327a89dd5c93cef9c5b06b75cfde1d8857e1d76667d",
+    "same_signing_certificate": true,
+    "certificate_sha256": "73bde0fbf0140b945d52ec33607897c6d977b38aef43cb4dda17153a85b86124",
+    "native_libraries_unchanged": 62,
+    "dex_matches_installed": {
+      "classes3.dex": true,
+      "classes2.dex": true,
+      "classes.dex": true,
+      "classes6.dex": true,
+      "classes5.dex": true,
+      "classes4.dex": true,
+      "classes7.dex": true
+    }
+  },
+  "ui_regression": {
+    "suites": 45,
+    "tests": 353,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "quality_numbered_checks": 1005,
+  "other_contract_and_assembly_checks": "passed",
+  "television_playback_acceptance": "not performed in this migration; black-frame issue remains unaccepted"
+}

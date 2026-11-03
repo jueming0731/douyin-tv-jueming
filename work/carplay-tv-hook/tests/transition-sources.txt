@@ -1,0 +1,14 @@
+work/carplay-tv-hook/tests/transition-fixtures/f/b/a/a/a/q0/e/n1$q.java
+work/carplay-tv-hook/tests/transition-fixtures/f/b/a/a/a/q0/e/o.java
+work/carplay-tv-hook/tests/transition-fixtures/f/b/a/a/a/q0/e/n1$i.java
+work/carplay-tv-hook/tests/transition-fixtures/f/b/a/a/a/q0/e/n1$p.java
+work/carplay-tv-hook/tests/transition-fixtures/f/b/a/a/a/q0/e/n1$r.java
+work/carplay-tv-hook/tests/transition-fixtures/android/animation/TimeInterpolator.java
+work/carplay-tv-hook/tests/transition-fixtures/android/view/ViewParent.java
+work/carplay-tv-hook/tests/transition-fixtures/android/view/View.java
+work/carplay-tv-hook/tests/transition-fixtures/android/view/ViewPropertyAnimator.java
+work/carplay-tv-hook/tests/transition-fixtures/android/view/animation/DecelerateInterpolator.java
+work/carplay-tv-hook/tests/transition-fixtures/com/ss/android/ugc/aweme/carplay/autoplay/AutoPlayManager.java
+work/carplay-tv-hook/src/org/tv/douyin/patch/TransitionPolicy.java
+work/carplay-tv-hook/src/org/tv/douyin/patch/AutoAdvance.java
+work/carplay-tv-hook/tests/TransitionAutoAdvanceTest.java

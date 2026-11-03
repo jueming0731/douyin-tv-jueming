@@ -1,0 +1,1 @@
+package android.util;public class Log {public static final java.util.List<String> messages=java.util.Collections.synchronizedList(new java.util.ArrayList<>());public static int i(String tag,String text){messages.add(text);return 0;}public static int w(String tag,String text){messages.add(text);return 0;}}

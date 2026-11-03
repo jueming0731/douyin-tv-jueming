@@ -1,0 +1,6 @@
+package org.tv.douyin.qa;
+import android.app.Activity;import android.view.View;import org.junit.*;import org.junit.runner.RunWith;import org.robolectric.*;import org.robolectric.annotation.*;import org.tv.douyin.patch.HistoryImages;import com.ss.android.ugc.aweme.base.ui.RemoteImageView;import com.ss.android.ugc.aweme.base.model.UrlModel;import static org.junit.Assert.*;
+@RunWith(RobolectricTestRunner.class) @Config(sdk=30,manifest=Config.NONE)
+public class HistoryImagesRegressionTest {
+ @Test public void usesNativeAsyncLoaderAndRecycledViewGetsCurrentCover(){Activity a=Robolectric.buildActivity(Activity.class).setup().get();f.b.a.a.a.m.i.reset();View view=HistoryImages.create(a);assertTrue(view instanceof RemoteImageView);HistoryImages.bind(view,"https://cdn.example.test/a?x-signature=issued",176,100);assertEquals(1,f.b.a.a.a.m.i.remoteCalls);assertEquals(176,f.b.a.a.a.m.i.size);assertEquals("https://cdn.example.test/a?x-signature=issued",((UrlModel)((RemoteImageView)view).nativeImage).urls.get(0));HistoryImages.bind(view,"https://cdn.example.test/a?x-signature=issued",176,100);assertEquals(1,f.b.a.a.a.m.i.remoteCalls);HistoryImages.bind(view,"https://cdn.example.test/b",176,100);assertEquals(2,f.b.a.a.a.m.i.remoteCalls);assertEquals("https://cdn.example.test/b",((UrlModel)((RemoteImageView)view).nativeImage).urls.get(0));}
+}
