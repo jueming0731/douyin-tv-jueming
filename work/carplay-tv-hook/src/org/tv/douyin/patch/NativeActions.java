@@ -78,7 +78,7 @@ public final class NativeActions {
     public static List<Tab> availableTabs(Activity activity){
         if(isMainActivity(activity)&&"直播".equals(selectedSection(activity)))return liveTabs(activity);
         if(isMainActivity(activity)&&"发现".equals(selectedSection(activity)))return discoverTabs(activity);
-        if(isMainActivity(activity)&&"我的".equals(selectedSection(activity)))return profileTabs(activity);
+        // v5: 我的 is our own grid page (ProfilePage/GridPage); the native profile tabs are not driven.
         if(isMainActivity(activity)&&!isHomeForeground(activity))return Collections.emptyList();
         View strip=tabStrip(activity);if(strip==null)return Collections.emptyList();
         try{
@@ -106,8 +106,6 @@ public final class NativeActions {
         Tab chosen=find(availableTabs(activity),keyOrTitle);if(chosen==null)return false;
         if(chosen.key.startsWith("live:"))return selectLiveTab(activity,chosen);
         if(chosen.key.startsWith("discover:"))return selectDiscoverTab(activity,chosen);
-        if(chosen.key.equals("profile:history"))return HistoryContent.showFor(activity);
-        if(chosen.key.startsWith("profile:")){boolean sent=ProfileActions.select(activity,chosen.key);if(sent)HistoryContent.hideFor(activity);return sent;}
         View strip=tabStrip(activity);if(strip==null)return false;
         try{strip.getClass().getMethod("z",String.class).invoke(strip,chosen.key);log("tab command="+chosen.key);return true;}
         catch(ReflectiveOperationException|RuntimeException error){log("tab command unavailable");return false;}
@@ -121,7 +119,7 @@ public final class NativeActions {
         for(int index=0;index<SECTIONS.length;index++)if(SECTIONS[index].equals(title)){
             View target=sectionTarget(activity,index);
             while(target!=null){
-                if(target.isEnabled()&&target.hasOnClickListeners()){boolean sent=target.performClick();if(sent&&!"我的".equals(title))HistoryContent.hideFor(activity);return sent;}
+                if(target.isEnabled()&&target.hasOnClickListeners())return target.performClick();
                 if(target.getId()==SIDEBAR_ID)break;
                 ViewParent parent=target.getParent();target=parent instanceof View?(View)parent:null;
             }
@@ -137,17 +135,10 @@ public final class NativeActions {
     }
     /** Presentation filtering must not mutate u0 or renumber the original pager's indices. */
     private static boolean hiddenTabTitle(String title){return "免费看剧".equals(title);}
-    private static List<Tab> profileTabs(Activity activity){
-        boolean history=HistoryContent.isSelected(activity);ArrayList<Tab> result=new ArrayList<>();
-        for(Tab tab:ProfileActions.available(activity))result.add(history?new Tab(tab.key,tab.title,tab.index,false):tab);
-        if(HistoryContent.forActivity(activity)!=null)result.add(new Tab("profile:history","历史记录",Integer.MAX_VALUE,history));
-        return Collections.unmodifiableList(result);
-    }
     /** Original current strip for visual replacement; keep its native model/listeners and lifecycle intact. */
     public static View currentSubTabStrip(Activity activity){
         if(isMainActivity(activity)&&"直播".equals(selectedSection(activity)))return liveStrip(livePage(activity));
         if(isMainActivity(activity)&&"发现".equals(selectedSection(activity)))return discoverStrip(discoverPage(activity));
-        if(isMainActivity(activity)&&"我的".equals(selectedSection(activity)))return ProfileActions.strip(activity);
         return !isMainActivity(activity)||isHomeForeground(activity)?tabStrip(activity):null;
     }
     /** Only the selected native child may supply remote content targets; retained neighbours are excluded. */
@@ -177,7 +168,7 @@ public final class NativeActions {
                 if(!(id instanceof Number))return null;
                 return childRoot(((Map<?,?>)cache).get(((Number)id).longValue()),pager);
             }
-            return type==0?(HistoryContent.isSelected(activity)?HistoryContent.currentRoot(activity):ProfileActions.currentContentRoot(activity)):null;
+            return type==0?ProfileActions.currentContentRoot(activity):null;
         }catch(ReflectiveOperationException|RuntimeException unavailable){return null;}
     }
     private static View listedChildRoot(Object raw,Object pager)throws ReflectiveOperationException{
@@ -298,7 +289,7 @@ public final class NativeActions {
     private static boolean isStripClass(View view){return isClass(view.getClass(),STRIP_CLASS);}
     private static boolean isClass(Class<?> actual,String name){for(Class<?> type=actual;type!=null;type=type.getSuperclass())if(name.equals(type.getName()))return true;return false;}
     private static boolean isCurrent(View view){
-        // Alpha zero is how DesktopChrome replaces original visuals; it must not disable original actions.
+        // Alpha zero is how LegacyChromeSuppressor replaces original visuals; it must not disable original actions.
         for(View current=view;current!=null;){if(current.getVisibility()!=View.VISIBLE)return false;ViewParent parent=current.getParent();current=parent instanceof View?(View)parent:null;}
         if(view.getWidth()>0&&view.getHeight()>0){Rect shown=new Rect();return view.getGlobalVisibleRect(shown)&&!shown.isEmpty();}
         return true;

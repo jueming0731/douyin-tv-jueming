@@ -2,66 +2,241 @@ package org.tv.douyin.qa;
 
 import android.app.Activity;
 import android.app.Dialog;
-import java.lang.reflect.Method;
-import android.graphics.Color;
-import android.graphics.drawable.ColorDrawable;
-import android.os.Bundle;
-import android.os.Looper;
+import android.os.SystemClock;
 import android.view.*;
 import android.widget.*;
 import androidx.viewpager2.widget.ViewPager2;
+import com.ss.android.ugc.aweme.profile.api.UserManager;
+import java.lang.reflect.Method;
+import java.time.Duration;
+import java.util.ArrayList;
 import org.junit.*;
 import org.junit.runner.RunWith;
 import org.robolectric.*;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.*;
 import org.robolectric.shadows.ShadowLooper;
+import org.tv.douyin.patch.AutoAdvance;
+import org.tv.douyin.patch.QualityPolicy;
 import org.tv.douyin.patch.TvControls;
-import java.time.Duration;
 import static org.junit.Assert.*;
 
+/**
+ * v5 key routing of the real TvControls host on a CarPlayMainActivity-shaped fixture (spec key
+ * table, screens 01/02/06/10). The player is a probe: togglePlayback/isPaused/seekBy are recorded,
+ * so these tests prove which command a key produces, never that a decoder paused or seeked.
+ */
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk=30,manifest=Config.NONE,qualifiers="w1920dp-h1080dp-land-mdpi")
+@Config(sdk=30,manifest=Config.NONE,qualifiers="w1920dp-h1080dp-land-mdpi",shadows=TvControlsRegressionTest.PlaybackProbe.class)
 @LooperMode(LooperMode.Mode.PAUSED)
 public class TvControlsRegressionTest {
- private ActivityController<FixtureActivity> controller;
- private FixtureActivity app;
- @Before public void start(){controller=Robolectric.buildActivity(FixtureActivity.class).setup().windowFocusChanged(true);app=controller.get();org.tv.douyin.patch.PlaybackLayout.setCrop(app,false);TvControls.install(app);ShadowLooper.shadowMainLooper().idleFor(Duration.ofMillis(800));layout();}
- @After public void stop(){TvControls.release(app);controller.pause().stop().destroy();}
+ private ActivityController<MainActivityFixture> controller;
+ private MainActivityFixture app;
+ @Before public void start(){
+  PlaybackProbe.reset();UserManager.reset();UserManager.inst().logged=true;UserManager.inst().user=new UserManager.User();
+  controller=Robolectric.buildActivity(MainActivityFixture.class).setup().windowFocusChanged(true);app=controller.get();
+  TvControls.install(app);layout();idle(800);
+ }
+ @After public void stop(){TvControls.release(app);controller.pause().stop().destroy();UserManager.reset();PlaybackProbe.reset();}
  private void layout(){View root=app.getWindow().getDecorView();root.measure(View.MeasureSpec.makeMeasureSpec(1920,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(1080,View.MeasureSpec.EXACTLY));root.layout(0,0,1920,1080);ShadowLooper.shadowMainLooper().idle();}
- private void press(int code){app.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,code));app.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,code));ShadowLooper.shadowMainLooper().idle();}
- @Test public void detachedHiddenNativeViewsAreRestoredAndReleased()throws Exception{View old=new View(app);old.setId(0x7f0a1a24);app.scene.addView(old,new FrameLayout.LayoutParams(100,30));layout();app.getWindow().getDecorView().getViewTreeObserver().dispatchOnGlobalLayout();assertEquals(View.GONE,old.getVisibility());app.scene.removeView(old);ShadowLooper.shadowMainLooper().idleFor(Duration.ofMillis(1200));assertEquals("A discarded holder must not stay owned by TV chrome",View.VISIBLE,old.getVisibility());}
- @Test public void oneDownPressMovesOnlyOneVideo(){press(KeyEvent.KEYCODE_DPAD_DOWN);assertEquals(1,app.pager.getCurrentItem());assertEquals(1,app.pager.transitions);}
- @Test public void remoteSwitchesTheVisiblePagerInsteadOfAnOffscreenTab(){app.pager.setTranslationX(1920);ViewPager2 activePager=new ViewPager2(app);app.scene.addView(activePager,new FrameLayout.LayoutParams(1728,1080,Gravity.RIGHT));layout();press(KeyEvent.KEYCODE_DPAD_DOWN);assertEquals("The retained offscreen native tab must not receive remote video commands",0,app.pager.transitions);assertEquals("The visible native tab must receive the one requested transition",1,activePager.transitions);}
- @Test public void fullscreenInformationModeStaysVisibleAfterPlaybackControlsFade(){View info=addVideoInfo(app.pager,0x7f0a1b47);View gradient=addVideoInfo(app.pager,0x7f0a083f);ShadowLooper.shadowMainLooper().idleFor(Duration.ofSeconds(7));assertEquals("Information mode must not silently become clean mode when controls fade",View.VISIBLE,info.getVisibility());assertEquals(View.VISIBLE,gradient.getVisibility());}
- @Test public void cleanModePersistsAcrossRecycledVideoViewsAndCanRestoreInformation(){View originalInfo=addVideoInfo(app.pager,0x7f0a1b47);press(KeyEvent.KEYCODE_MENU);View clean=findDescription(app.content,"清屏");assertNotNull(clean);clean.performClick();layout();assertEquals(View.GONE,originalInfo.getVisibility());FrameLayout nextPage=new FrameLayout(app);app.pager.addView(nextPage,new FrameLayout.LayoutParams(-1,-1));View nextInfo=addVideoInfo(nextPage,0x7f0a1b47);View nextGradient=addVideoInfo(nextPage,0x7f0a083f);layout();app.getWindow().getDecorView().getViewTreeObserver().dispatchOnGlobalLayout();assertEquals("Clean mode must apply to newly bound video actions",View.GONE,nextInfo.getVisibility());assertEquals(View.GONE,nextGradient.getVisibility());ShadowLooper.shadowMainLooper().idleFor(Duration.ofSeconds(7));assertEquals(View.GONE,nextInfo.getVisibility());press(KeyEvent.KEYCODE_MENU);clean=findDescription(app.content,"清屏");assertNotNull(clean);clean.performClick();layout();assertEquals("Showing information restores both retained and newly bound native metadata",View.VISIBLE,originalInfo.getVisibility());assertEquals(View.VISIBLE,nextInfo.getVisibility());assertEquals(View.VISIBLE,nextGradient.getVisibility());}
- private View addVideoInfo(FrameLayout parent,int id){View info=new View(app);info.setId(id);parent.addView(info,new FrameLayout.LayoutParams(300,100,Gravity.BOTTOM|Gravity.RIGHT));return info;}
- @Test public void heldDownDoesNotSkipEveryRepeatedKey(){app.dispatchKeyEvent(new KeyEvent(1,1,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_DOWN,0));for(int n=1;n<7;n++)app.dispatchKeyEvent(new KeyEvent(1,1+n,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_DOWN,n));app.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_DPAD_DOWN));assertEquals(1,app.pager.transitions);}
+ private static void idle(long ms){ShadowLooper.shadowMainLooper().idleFor(Duration.ofMillis(ms));}
+ private static long now(){return SystemClock.uptimeMillis();}
+ private boolean down(long downTime,int code,int repeat){return app.dispatchKeyEvent(new KeyEvent(downTime,now(),KeyEvent.ACTION_DOWN,code,repeat));}
+ private boolean up(long downTime,int code){return app.dispatchKeyEvent(new KeyEvent(downTime,now(),KeyEvent.ACTION_UP,code,0));}
+ private void press(int code){long t=now();down(t,code,0);up(t,code);ShadowLooper.shadowMainLooper().idle();}
+ private TextView shown(String text){return find(app.getWindow().getDecorView(),text);}
+ private static TextView find(View v,String value){if(v instanceof TextView&&value.contentEquals(((TextView)v).getText())&&v.isShown())return(TextView)v;if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int i=0;i<g.getChildCount();i++){TextView r=find(g.getChildAt(i),value);if(r!=null)return r;}}return null;}
+ /** 设置 is a tail row of the channel list that no fixture or other layer shows. */
+ private boolean channelListOpen(){return shown("设置")!=null;}
+
+ // ---- ↑ ↓: one video per press, hints at the ends
+
+ @Test public void oneDownPressMovesExactlyOneVideoAndItsUpIsSwallowed(){
+  long t=now();assertTrue(down(t,KeyEvent.KEYCODE_DPAD_DOWN,0));assertTrue("Paired UP never reaches the native page",up(t,KeyEvent.KEYCODE_DPAD_DOWN));
+  assertEquals(1,app.pager.getCurrentItem());assertEquals(1,app.pager.transitions);
+ }
+ @Test public void heldDownNeverSkipsVideos(){
+  long t=now();down(t,KeyEvent.KEYCODE_DPAD_DOWN,0);for(int n=1;n<8;n++){idle(60);assertTrue(down(t,KeyEvent.KEYCODE_DPAD_DOWN,n));}up(t,KeyEvent.KEYCODE_DPAD_DOWN);
+  assertEquals(1,app.pager.transitions);
+ }
+ @Test public void endsOfTheFeedHintInsteadOfMoving(){
+  press(KeyEvent.KEYCODE_DPAD_UP);assertEquals(0,app.pager.transitions);assertNotNull(shown("已经是第一条"));
+  app.feed.count=1;press(KeyEvent.KEYCODE_DPAD_DOWN);assertEquals(0,app.pager.transitions);assertNotNull(shown("正在加载更多"));
+  press(KeyEvent.KEYCODE_CHANNEL_DOWN);assertEquals(0,app.pager.transitions);
+ }
+ @Test public void channelKeysSwitchLikeArrows(){press(KeyEvent.KEYCODE_CHANNEL_DOWN);assertEquals(1,app.pager.getCurrentItem());press(KeyEvent.KEYCODE_CHANNEL_UP);assertEquals(0,app.pager.getCurrentItem());}
+ @Test public void doubleHookDispatchOfTheSameEventActsOnce(){
+  // CarPlayMainActivity extends AmeSSActivity: both added dispatchKeyEvent hooks see one KeyEvent.
+  long t=now();KeyEvent d=new KeyEvent(t,t,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_DOWN,0);
+  assertTrue(TvControls.key(app,d));assertTrue(TvControls.key(app,d));assertEquals(1,app.pager.transitions);
+  KeyEvent u=new KeyEvent(t,t+40,KeyEvent.ACTION_UP,KeyEvent.KEYCODE_DPAD_DOWN,0);
+  assertTrue(TvControls.key(app,u));assertTrue("Second pass returns the remembered result",TvControls.key(app,u));
+  KeyEvent volume=new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_VOLUME_UP);assertFalse(TvControls.key(app,volume));assertFalse(TvControls.key(app,volume));
+ }
  @Test public void volumeKeyRemainsAvailableToSystem(){assertFalse(TvControls.key(app,new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_VOLUME_UP)));}
- @Test public void backFromNormalFeedExitsRatherThanOpeningMenu(){press(KeyEvent.KEYCODE_BACK);assertTrue("Back must let the user leave the app",app.isFinishing());}
- @Test public void menuBackOnlyClosesMenuEvenWhileHeld(){press(KeyEvent.KEYCODE_MENU);for(int n=0;n<6;n++)app.dispatchKeyEvent(new KeyEvent(1,1+n,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BACK,n));app.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK));assertFalse("A held Back closing bottom bar cannot exit the Activity",app.isFinishing());assertNull(findDescription(app.content,"播放信息"));}
- @Test public void childActivityKeepsTvChromeAndReturnReusesItBeforeDrawing()throws Exception{View like=findDescription(app.content,"点赞");ActivityController<FixtureActivity> child=Robolectric.buildActivity(FixtureActivity.class).setup().windowFocusChanged(true);try{TvControls.install(child.get());assertEquals("Background native sidebar must stay adapted during Activity transition",View.GONE,app.sidebar.getVisibility());controller.windowFocusChanged(true);TvControls.install(app);assertSame("Return has no delayed rebuild gap",like,findDescription(app.content,"点赞"));java.lang.reflect.Field epoch=org.tv.douyin.patch.MediaSourceResolver.class.getDeclaredField("generation");epoch.setAccessible(true);long before=epoch.getLong(null);TvControls.release(child.get());assertEquals("Old child destruction cannot cancel current source scope",before,epoch.getLong(null));assertEquals(View.GONE,app.sidebar.getVisibility());}finally{TvControls.release(child.get());child.pause().stop().destroy();}}
- @Test public void surfaceStillRefitsAfterVisitingAnotherActivity(){View surface=app.pager.getChildAt(0);org.tv.douyin.patch.PlaybackLayout.resize(surface,1920,1080);assertEquals(1728,surface.getLayoutParams().width);ActivityController<FixtureActivity> login=Robolectric.buildActivity(FixtureActivity.class).setup().windowFocusChanged(true);TvControls.install(login.get());ShadowLooper.shadowMainLooper().idleFor(Duration.ofMillis(500));TvControls.release(login.get());login.pause().stop().destroy();controller.windowFocusChanged(true);TvControls.install(app);ShadowLooper.shadowMainLooper().idleFor(Duration.ofMillis(500));app.pager.getLayoutParams().width=1920;app.pager.requestLayout();layout();assertEquals("Returning to original video must retain the source geometry listener",1920,surface.getLayoutParams().width);}
- @Test public void privacyConsentCannotControlBackgroundVideo(){app.showPrivacy();layout();press(KeyEvent.KEYCODE_DPAD_RIGHT);press(KeyEvent.KEYCODE_DPAD_CENTER);assertEquals("Consent navigation must never move background recommendations",0,app.pager.transitions);assertEquals("OK must choose one consent button exactly once",1,app.agreeClicks+app.refuseClicks);assertFalse("Consent must not exit the app",app.isFinishing());}
- @Test public void consentIsNeverAutomaticallyAccepted(){app.showPrivacy();layout();ShadowLooper.shadowMainLooper().idleFor(Duration.ofSeconds(8));assertEquals(0,app.agreeClicks);assertEquals(0,app.refuseClicks);}
- @Test public void privacyOverlayKeepsAsyncMediaUpgradesDisabledAcrossTicks()throws Exception{app.showPrivacy();layout();app.getWindow().getDecorView().getViewTreeObserver().dispatchOnGlobalLayout();java.lang.reflect.Field visible=org.tv.douyin.patch.QualityPolicy.class.getDeclaredField("sourceUpgradeVisible");visible.setAccessible(true);assertFalse("Layout blocks media replacement behind privacy",visible.getBoolean(null));ShadowLooper.shadowMainLooper().idleFor(Duration.ofSeconds(3));assertFalse("Periodic maintenance must retain top privacy layer ownership",visible.getBoolean(null));assertEquals(0,app.agreeClicks+app.refuseClicks+app.pager.transitions);}
- @Test public void videoStartsFullscreenAndMenuNeverRequiresAnExtraFullscreenButton(){assertEquals(View.GONE,app.sidebar.getVisibility());press(KeyEvent.KEYCODE_MENU);assertNotNull(findDescription(app.content,"点赞"));press(KeyEvent.KEYCODE_BACK);assertFalse(app.isFinishing());press(KeyEvent.KEYCODE_DPAD_DOWN);assertEquals(1,app.pager.transitions);}
- @Test public void dialogWindowConsentNeedsExplicitRemoteChoice()throws Exception{PrivacyDialogFixture dialog=new PrivacyDialogFixture(app);dialog.show();bindPrivacy(dialog);ShadowLooper.shadowMainLooper().idle();assertEquals(0,dialog.accepted+dialog.declined);dialog.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_RIGHT));dialog.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_DPAD_RIGHT));dialog.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_CENTER));dialog.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_DPAD_CENTER));assertEquals("Right chooses original decline, never implicit consent",1,dialog.declined);assertEquals(0,dialog.accepted);assertEquals(0,app.pager.transitions);dialog.dismiss();}
- @Test public void leftThenConfirmCanAcceptOriginalDialog()throws Exception{PrivacyDialogFixture dialog=new PrivacyDialogFixture(app);dialog.show();bindPrivacy(dialog);dialog.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_LEFT));dialog.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_DPAD_LEFT));assertEquals(0,dialog.accepted);dialog.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_CENTER));dialog.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_DPAD_CENTER));assertEquals(1,dialog.accepted);assertEquals(0,dialog.declined);dialog.dismiss();}
- @Test public void unfocusedActivityNeverSwitchesTheBackgroundFeed(){controller.windowFocusChanged(false);press(KeyEvent.KEYCODE_DPAD_DOWN);assertEquals(0,app.pager.transitions);}
- @Test public void dialogScrollDoesNotAutoAccept()throws Exception{PrivacyDialogFixture dialog=new PrivacyDialogFixture(app);dialog.show();bindPrivacy(dialog);for(int n=0;n<5;n++){dialog.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_DOWN));dialog.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_DPAD_DOWN));}ShadowLooper.shadowMainLooper().idleFor(Duration.ofSeconds(6));assertEquals(0,dialog.accepted+dialog.declined);assertEquals(0,app.pager.transitions);dialog.dismiss();}
+
+ // ---- OK: short = pause/resume, long (>= 500 ms) = like, never both
+
+ @Test public void shortOkTogglesPlaybackOnce(){
+  long t=now();assertTrue(down(t,KeyEvent.KEYCODE_DPAD_CENTER,0));assertEquals("Pause waits for the release",0,PlaybackProbe.toggles);
+  idle(120);assertTrue(up(t,KeyEvent.KEYCODE_DPAD_CENTER));assertEquals(1,PlaybackProbe.toggles);assertTrue(PlaybackProbe.paused);
+  idle(600);assertNull("A short press is never a like",shown("这条视频暂不支持点赞"));
+  press(KeyEvent.KEYCODE_ENTER);assertEquals(2,PlaybackProbe.toggles);assertFalse(PlaybackProbe.paused);
+ }
+ @Test public void heldOkLikesAfterHalfASecondAndItsReleaseNeverPauses(){
+  long t=now();down(t,KeyEvent.KEYCODE_DPAD_CENTER,0);idle(600);
+  assertNotNull("The fixture has no native item, so the like path reports it honestly",shown("这条视频暂不支持点赞"));
+  assertTrue(up(t,KeyEvent.KEYCODE_DPAD_CENTER));assertEquals(0,PlaybackProbe.toggles);
+ }
+ @Test public void releaseAfterHalfASecondCountsAsLongPressEvenWithoutTheTimer(){
+  long t=now();down(t,KeyEvent.KEYCODE_DPAD_CENTER,0);
+  assertTrue(app.dispatchKeyEvent(new KeyEvent(t,t+700,KeyEvent.ACTION_UP,KeyEvent.KEYCODE_DPAD_CENTER,0)));
+  assertEquals(0,PlaybackProbe.toggles);assertNotNull(shown("这条视频暂不支持点赞"));
+ }
+ @Test public void repeatedOkWhileHeldLikesOnceAndNeverToggles(){
+  long t=now();down(t,KeyEvent.KEYCODE_DPAD_CENTER,0);
+  for(int n=1;n<6;n++)assertTrue(app.dispatchKeyEvent(new KeyEvent(t,t+500+n*50,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_CENTER,n)));
+  up(t,KeyEvent.KEYCODE_DPAD_CENTER);idle(600);assertEquals(0,PlaybackProbe.toggles);assertNotNull(shown("这条视频暂不支持点赞"));
+ }
+ @Test public void loggedOutLongPressAsksForLoginInsteadOfLiking(){
+  UserManager.inst().logged=false;long t=now();down(t,KeyEvent.KEYCODE_DPAD_CENTER,0);idle(600);up(t,KeyEvent.KEYCODE_DPAD_CENTER);
+  assertEquals(0,PlaybackProbe.toggles);assertNull(shown("这条视频暂不支持点赞"));
+ }
+ @Test public void mediaKeysPauseAndResumeWithoutLiking(){
+  press(KeyEvent.KEYCODE_MEDIA_PLAY);assertEquals("PLAY while playing does nothing",0,PlaybackProbe.toggles);
+  press(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);assertEquals(1,PlaybackProbe.toggles);
+  press(KeyEvent.KEYCODE_MEDIA_PAUSE);assertEquals("PAUSE while paused does nothing",1,PlaybackProbe.toggles);
+  long t=now();down(t,KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,0);idle(700);up(t,KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+  assertEquals(2,PlaybackProbe.toggles);assertNull("Holding play/pause is not a like",shown("这条视频暂不支持点赞"));
+ }
+
+ // ---- ← →: ±10 s, held keys repeat every 180 ms and accelerate
+
+ @Test public void leftRightSeekTenSecondsAndHeldKeysAccelerate(){
+  press(KeyEvent.KEYCODE_DPAD_RIGHT);press(KeyEvent.KEYCODE_DPAD_LEFT);
+  assertEquals(java.util.Arrays.asList(10000,-10000),PlaybackProbe.seeks);PlaybackProbe.seeks.clear();
+  long t=now();down(t,KeyEvent.KEYCODE_DPAD_RIGHT,0);
+  for(int n=1;n<=31;n++){idle(n==1||n==12||n==30?200:20);down(t,KeyEvent.KEYCODE_DPAD_RIGHT,n);}
+  up(t,KeyEvent.KEYCODE_DPAD_RIGHT);
+  assertEquals("Repeats inside 180 ms are dropped",Integer.valueOf(10000),PlaybackProbe.seeks.get(0));
+  assertTrue(PlaybackProbe.seeks.contains(10000));assertTrue(PlaybackProbe.seeks.contains(20000));assertTrue(PlaybackProbe.seeks.contains(30000));
+  assertTrue(PlaybackProbe.seeks.size()<=6);assertEquals(0,app.pager.transitions);
+ }
+
+ // ---- BACK / MENU: layers
+
+ @Test public void backOnTheMainFeedOpensTheChannelListNotExit(){
+  assertFalse(AutoAdvance.isInteractionBlocked());press(KeyEvent.KEYCODE_BACK);idle(250);
+  assertTrue(channelListOpen());assertFalse(app.isFinishing());assertTrue("Open layers block auto-advance",AutoAdvance.isInteractionBlocked());
+  press(KeyEvent.KEYCODE_DPAD_DOWN);assertEquals("↑↓ belong to the list",0,app.pager.transitions);
+  press(KeyEvent.KEYCODE_BACK);idle(250);assertNotNull(shown("退出抖音？"));assertTrue(channelListOpen());
+  press(KeyEvent.KEYCODE_BACK);idle(250);assertNull(shown("退出抖音？"));assertTrue(channelListOpen());assertFalse(app.isFinishing());
+ }
+ @Test public void exitNeedsListThenConfirmThenExit(){
+  press(KeyEvent.KEYCODE_BACK);idle(250);press(KeyEvent.KEYCODE_BACK);idle(250);
+  press(KeyEvent.KEYCODE_DPAD_CENTER);idle(250);assertFalse("取消 is the default",app.isFinishing());assertTrue(channelListOpen());
+  press(KeyEvent.KEYCODE_BACK);idle(250);press(KeyEvent.KEYCODE_DPAD_RIGHT);press(KeyEvent.KEYCODE_DPAD_CENTER);assertTrue(app.isFinishing());
+ }
+ @Test public void heldBackThatOpenedTheListNeverRepeatsIntoIt(){
+  long t=now();assertTrue(down(t,KeyEvent.KEYCODE_BACK,0));idle(250);assertTrue(channelListOpen());
+  for(int n=1;n<6;n++){idle(50);assertTrue(down(t,KeyEvent.KEYCODE_BACK,n));}
+  assertTrue(up(t,KeyEvent.KEYCODE_BACK));idle(250);
+  assertNull("The held BACK must not also open the exit dialog",shown("退出抖音？"));assertTrue(channelListOpen());assertFalse(app.isFinishing());
+ }
+ @Test public void menuOpensThePanelWhoseArrowsNeverSwitchVideoAndMenuClosesIt(){
+  press(KeyEvent.KEYCODE_MENU);idle(250);assertTrue(AutoAdvance.isInteractionBlocked());
+  press(KeyEvent.KEYCODE_DPAD_DOWN);press(KeyEvent.KEYCODE_DPAD_UP);assertEquals(0,app.pager.transitions);
+  press(KeyEvent.KEYCODE_MENU);idle(250);assertFalse(AutoAdvance.isInteractionBlocked());
+  press(KeyEvent.KEYCODE_DPAD_DOWN);assertEquals(1,app.pager.transitions);
+ }
+ @Test public void menuInsideTheListSwapsToThePanel(){
+  press(KeyEvent.KEYCODE_BACK);idle(250);press(KeyEvent.KEYCODE_MENU);idle(250);
+  assertFalse(channelListOpen());assertTrue(AutoAdvance.isInteractionBlocked());
+ }
+
+ // ---- pages that are not a short-video feed
+
+ @Test public void pagerWithoutTheNativeFeedAdapterNeverGetsShortVideoKeys(){
+  app.pager.setAdapter(new ViewPager2.Adapter());layout();idle(200);
+  press(KeyEvent.KEYCODE_DPAD_DOWN);idle(250);assertEquals("A live/grid pager is not the feed",0,app.pager.transitions);
+  assertTrue("Any navigation key on a native grid brings the channel list",channelListOpen());
+ }
+ @Test public void nonFeedMainPageOpensTheChannelListByItself(){
+  app.j.V=8;app.j.Q=new Object();app.pager.setVisibility(View.GONE);layout();
+  idle(2000);assertTrue(channelListOpen());assertNull("No feed, no 当前视频 row",shown("当前视频"));assertFalse(app.isFinishing());
+ }
+ @Test public void consentOverlayIsNeverCoveredByTheBackdropOrAnAutomaticList(){
+  showPrivacy();app.j.V=8;app.j.Q=new Object();app.pager.setVisibility(View.GONE);layout();idle(7000);
+  assertFalse("The channel list must not open over the native consent",channelListOpen());
+  View overlay=app.findViewById(android.R.id.content).findViewWithTag("carplay-tv-overlay");assertNotNull(overlay);
+  assertEquals("Opaque backdrop stays hidden while consent shows",View.GONE,((ViewGroup)overlay).getChildAt(0).getVisibility());
+  assertTrue(shown("同意").isShown());
+ }
+
+ // ---- input ownership
+
+ @Test public void unfocusedActivityNeverSwitchesTheBackgroundFeed(){controller.windowFocusChanged(false);press(KeyEvent.KEYCODE_DPAD_DOWN);press(KeyEvent.KEYCODE_DPAD_CENTER);assertEquals(0,app.pager.transitions);assertEquals(0,PlaybackProbe.toggles);}
+ @Test public void returningFromAChildActivityKeepsTheOpenLayer(){
+  press(KeyEvent.KEYCODE_BACK);idle(250);assertTrue(channelListOpen());
+  ActivityController<MainActivityFixture> child=Robolectric.buildActivity(MainActivityFixture.class).setup().windowFocusChanged(true);
+  try{TvControls.install(child.get());idle(300);controller.windowFocusChanged(true);TvControls.install(app);idle(300);assertTrue("A paused host keeps its layers",channelListOpen());}
+  finally{TvControls.release(child.get());child.pause().stop().destroy();}
+ }
+ @Test public void privacyConsentCannotControlBackgroundVideo(){
+  showPrivacy();layout();press(KeyEvent.KEYCODE_DPAD_DOWN);press(KeyEvent.KEYCODE_DPAD_RIGHT);press(KeyEvent.KEYCODE_DPAD_CENTER);
+  assertEquals("Consent navigation must never move background recommendations",0,app.pager.transitions);
+  assertEquals("OK must choose one consent button exactly once",1,agreeClicks+refuseClicks);assertFalse(app.isFinishing());
+ }
+ @Test public void consentIsNeverAutomaticallyAccepted(){showPrivacy();layout();idle(8000);assertEquals(0,agreeClicks+refuseClicks);}
+ @Test public void privacyOverlayKeepsAsyncMediaUpgradesDisabledAcrossTicks()throws Exception{
+  showPrivacy();layout();app.getWindow().getDecorView().getViewTreeObserver().dispatchOnGlobalLayout();
+  java.lang.reflect.Field visible=QualityPolicy.class.getDeclaredField("sourceUpgradeVisible");visible.setAccessible(true);
+  assertFalse("Layout blocks media replacement behind privacy",visible.getBoolean(null));
+  idle(3000);assertFalse("Periodic maintenance must retain top privacy layer ownership",visible.getBoolean(null));
+  assertTrue("Consent blocks auto-advance",AutoAdvance.isInteractionBlocked());assertEquals(0,agreeClicks+refuseClicks+app.pager.transitions);
+ }
+ @Test public void dialogWindowConsentNeedsExplicitRemoteChoice()throws Exception{
+  PrivacyDialogFixture dialog=new PrivacyDialogFixture(app);dialog.show();bindPrivacy(dialog);ShadowLooper.shadowMainLooper().idle();
+  assertEquals(0,dialog.accepted+dialog.declined);
+  dialog.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_RIGHT));dialog.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_DPAD_RIGHT));
+  dialog.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_CENTER));dialog.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_DPAD_CENTER));
+  assertEquals("Right chooses original decline, never implicit consent",1,dialog.declined);assertEquals(0,dialog.accepted);assertEquals(0,app.pager.transitions);dialog.dismiss();
+ }
+ @Test public void leftThenConfirmCanAcceptOriginalDialog()throws Exception{
+  PrivacyDialogFixture dialog=new PrivacyDialogFixture(app);dialog.show();bindPrivacy(dialog);
+  dialog.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_LEFT));dialog.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_DPAD_LEFT));assertEquals(0,dialog.accepted);
+  dialog.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_CENTER));dialog.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_DPAD_CENTER));
+  assertEquals(1,dialog.accepted);assertEquals(0,dialog.declined);dialog.dismiss();
+ }
+ @Test public void hintIsOneTopPillAndNeverAToast(){
+  TvControls.hint(app,"测试提示");TextView pill=shown("测试提示");assertNotNull(pill);
+  int[] xy=new int[2];layout();pill.getLocationInWindow(xy);assertEquals(72,xy[1]);assertEquals(1920,2*xy[0]+pill.getWidth(),2);
+  assertNull(org.robolectric.shadows.ShadowToast.getLatestToast());idle(3000);assertNull(shown("测试提示"));
+ }
+
+ private int agreeClicks,refuseClicks;
+ private void showPrivacy(){
+  FrameLayout content=app.findViewById(android.R.id.content);FrameLayout overlay=new FrameLayout(app);overlay.setId(0x7f0a00bf);overlay.setBackgroundColor(0xfff8f8f8);
+  LinearLayout modal=new LinearLayout(app);modal.setOrientation(LinearLayout.VERTICAL);TextView title=new TextView(app);title.setText("个人隐私弹窗");modal.addView(title);
+  TextView copy=new TextView(app);copy.setText("请阅读用户协议和隐私政策，选择同意或不同意");modal.addView(copy);
+  LinearLayout buttons=new LinearLayout(app);Button agree=new Button(app);agree.setText("同意");agree.setOnClickListener(v->{agreeClicks++;content.removeView(overlay);});
+  Button refuse=new Button(app);refuse.setText("不同意");refuse.setOnClickListener(v->{refuseClicks++;content.removeView(overlay);});
+  buttons.addView(agree);buttons.addView(refuse);modal.addView(buttons);overlay.addView(modal,new FrameLayout.LayoutParams(720,540,Gravity.CENTER));content.addView(overlay,new FrameLayout.LayoutParams(-1,-1));
+ }
  private static void bindPrivacy(Dialog d)throws Exception{Class.forName("org.tv.douyin.patch.PrivacyControls").getMethod("bind",Dialog.class).invoke(null,d);}
  public static class PrivacyDialogFixture extends Dialog {
   public int accepted,declined;
   public PrivacyDialogFixture(Activity a){super(a);LinearLayout modal=new LinearLayout(a);modal.setOrientation(1);TextView title=new TextView(a);title.setText("个人隐私弹窗");modal.addView(title);ScrollView scroll=new ScrollView(a);scroll.setId(0x7f0a150e);TextView terms=new TextView(a);terms.setText("用户协议和隐私政策\n"+new String(new char[500]).replace("\0","阅读内容\n"));scroll.addView(terms);modal.addView(scroll,new LinearLayout.LayoutParams(720,300));LinearLayout row=new LinearLayout(a);TextView accept=new TextView(a);accept.setId(0x7f0a009a);accept.setText("同意");accept.setClickable(true);accept.setOnClickListener(v->accepted++);TextView decline=new TextView(a);decline.setId(0x7f0a120c);decline.setText("不同意");decline.setClickable(true);decline.setOnClickListener(v->declined++);row.addView(accept,new LinearLayout.LayoutParams(250,70));row.addView(decline,new LinearLayout.LayoutParams(250,70));modal.addView(row);setContentView(modal);}
   @Override public boolean dispatchKeyEvent(KeyEvent e){try{Method key=Class.forName("org.tv.douyin.patch.PrivacyControls").getMethod("key",Dialog.class,KeyEvent.class);if((Boolean)key.invoke(null,this,e))return true;}catch(ClassNotFoundException ex){throw new AssertionError("PrivacyControls not integrated",ex);}catch(Exception ex){throw new AssertionError(ex);}return super.dispatchKeyEvent(e);}
  }
- private static View findDescription(View v,String text){CharSequence d=v.getContentDescription();if(d!=null&&d.toString().contains(text)&&v.isShown())return v;if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int n=0;n<g.getChildCount();n++){View found=findDescription(g.getChildAt(n),text);if(found!=null)return found;}}return null;}
- public static class GuidelineFixture extends View {public float percent=.1f;public GuidelineFixture(Activity a){super(a);}public void setGuidelinePercent(float p){percent=p;}}
- public static class FixtureActivity extends Activity {
-  public FrameLayout content,scene;public ViewPager2 pager;public View sidebar;public int agreeClicks,refuseClicks;public FrameLayout overlay;
-  @Override public void onCreate(Bundle s){super.onCreate(s);scene=new FrameLayout(this);setContentView(scene);content=findViewById(android.R.id.content);sidebar=new View(this);sidebar.setId(0x7f0a0777);scene.addView(sidebar,new FrameLayout.LayoutParams(192,1080));GuidelineFixture guideline=new GuidelineFixture(this);guideline.setId(0x7f0a089b);scene.addView(guideline,new FrameLayout.LayoutParams(1,1));pager=new ViewPager2(this);scene.addView(pager,new FrameLayout.LayoutParams(1728,1080,Gravity.RIGHT));View tap=new View(this);tap.setId(0x7f0a0dc6);pager.addView(tap,new FrameLayout.LayoutParams(-1,-1));}
-  public void showPrivacy(){overlay=new FrameLayout(this);overlay.setId(0x7f0a00bf);overlay.setBackgroundColor(0xfff8f8f8);LinearLayout modal=new LinearLayout(this);modal.setOrientation(LinearLayout.VERTICAL);TextView title=new TextView(this);title.setText("个人隐私弹窗");modal.addView(title);TextView copy=new TextView(this);copy.setText("请阅读用户协议和隐私政策，选择同意或不同意");modal.addView(copy);LinearLayout buttons=new LinearLayout(this);Button agree=new Button(this);agree.setText("同意");agree.setOnClickListener(v->{agreeClicks++;content.removeView(overlay);});Button refuse=new Button(this);refuse.setText("不同意");refuse.setOnClickListener(v->{refuseClicks++;content.removeView(overlay);});buttons.addView(agree);buttons.addView(refuse);modal.addView(buttons);overlay.addView(modal,new FrameLayout.LayoutParams(720,540,Gravity.CENTER));content.addView(overlay,new FrameLayout.LayoutParams(-1,-1));}
-  @Override public boolean dispatchKeyEvent(KeyEvent e){return TvControls.key(this,e)||super.dispatchKeyEvent(e);}
+
+ /** Records the playback commands keys produce; no decoder, no native player. */
+ @Implements(QualityPolicy.class)
+ public static class PlaybackProbe {
+  static int toggles;static boolean paused;static final ArrayList<Integer> seeks=new ArrayList<>();
+  static void reset(){toggles=0;paused=false;seeks.clear();}
+  @Implementation protected static boolean togglePlayback(){toggles++;paused=!paused;return true;}
+  @Implementation protected static boolean isPaused(){return paused;}
+  @Implementation protected static boolean seekBy(int deltaMs){seeks.add(deltaMs);return true;}
  }
 }

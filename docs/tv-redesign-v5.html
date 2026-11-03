@@ -297,12 +297,9 @@ kbd{font-family:var(--mono);font-size:12px;font-weight:700;background:#1d2230;bo
 .chk{display:flex;gap:calc(var(--u)*14);align-items:center;font-size:calc(var(--u)*22);color:#c3c9d6;padding:calc(var(--u)*12) calc(var(--u)*18);border-radius:calc(var(--u)*16)}
 .chk i{width:calc(var(--u)*34);height:calc(var(--u)*34);border-radius:calc(var(--u)*8);border:calc(var(--u)*3) solid #fff;flex:none}
 .chk.f{background:#fff;color:#0b0d12}.chk.f i{border-color:#0b0d12}
-.num{display:grid;grid-template-columns:repeat(3,calc(var(--u)*120));gap:calc(var(--u)*14)}
-.num span{height:calc(var(--u)*92);border-radius:calc(var(--u)*20);background:rgba(255,255,255,.08);border:calc(var(--u)*1.5) solid rgba(255,255,255,.08);display:grid;place-items:center;font-family:var(--mono);font-size:calc(var(--u)*36);font-weight:700}
-.num span.f{background:#fff;color:#0b0d12;transform:scale(1.06);box-shadow:0 calc(var(--u)*10) calc(var(--u)*30) rgba(255,255,255,.22)}
-.num span.w{font-family:var(--body);font-size:calc(var(--u)*24);font-weight:500}
-.phone{font-family:var(--mono);font-size:calc(var(--u)*48);letter-spacing:.08em}
-.phone em{font-style:normal;color:#6f788a}
+.qr{position:relative}
+.qr .mask{position:absolute;inset:0;border-radius:inherit;background:#e6e9ef;color:#3a4150;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:calc(var(--u)*14);font-size:calc(var(--u)*26);font-weight:600;line-height:1.4;padding:calc(var(--u)*40);text-align:center}
+.qr .mask .ms{font-size:calc(var(--u)*72);color:#3a4150}
 
 .toc{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px}
 .toc a{display:flex;gap:10px;align-items:baseline;padding:8px 12px;border:1px solid var(--line);border-radius:10px;color:var(--ink);text-decoration:none;font-size:14px;background:var(--sheet)}
@@ -332,7 +329,7 @@ kbd{font-family:var(--mono);font-size:12px;font-weight:700;background:#1d2230;bo
     <tr><td><kbd>确定</kbd></td><td>暂停 / 继续</td><td>执行</td><td>切到该频道</td></tr>
     <tr><td><kbd>长按确定</kbd></td><td>点赞 / 取消点赞</td><td>—</td><td>—</td></tr>
     <tr><td><kbd>菜单</kbd></td><td>打开右侧面板</td><td>收起面板</td><td>收起列表，打开右侧面板</td></tr>
-    <tr><td><kbd>返回</kbd></td><td>打开频道列表</td><td>退一层，最外层收起</td><td>弹出“退出吗？”</td></tr>
+    <tr><td><kbd>返回</kbd></td><td>打开频道列表</td><td>退一层，最外层收起</td><td>弹出“退出抖音？”确认</td></tr>
   </table></div>
   <p class="note">规则只有一条：每一层的返回都关掉最上面那一层。面板打开时上下键属于面板，不会误切视频。</p>
 </section>
@@ -440,7 +437,7 @@ kbd{font-family:var(--mono);font-size:12px;font-weight:700;background:#1d2230;bo
     <div class="safe"></div></div>
   <div class="two">
     <ul class="list"><li>原生推荐、发现、直播下的所有分类按大类排成一列，用小标题分组，上下键连续移动。</li><li>所有频道（包括关注）选中后都直接全屏播放；关注里选人见 07。</li><li>“当前视频”用来在没有菜单键的遥控器上打开右侧面板。</li></ul>
-    <ul class="list"><li>列表再往下是发现、设置和退出（图中被底部渐隐遮住）。</li><li>确定或 → 立即切过去并收起列表；返回弹出退出确认。</li></ul>
+    <ul class="list"><li>列表再往下是发现、设置和退出（图中被底部渐隐遮住）；“设置”打开电视版设置页。</li><li>确定或 → 立即切过去并收起列表；返回弹出退出确认。</li></ul>
   </div>
 </section>
 
@@ -511,7 +508,7 @@ kbd{font-family:var(--mono);font-size:12px;font-weight:700;background:#1d2230;bo
 </section>
 
 <section class="shot" id="s10">
-  <div class="cap"><span class="no">10</span><h3>退出确认</h3><span class="note">频道列表打开时再按返回；连按两下返回即可退出</span></div>
+  <div class="cap"><span class="no">10</span><h3>退出确认</h3><span class="note">频道列表里按返回弹出确认，选“退出”后按确定</span></div>
   <div class="tv t-g"><div class="amb g"></div><div class="clip g"></div><div class="dim" style="background:rgba(0,0,0,.6)"></div>
     <div class="dlg"><div class="q">退出抖音？</div><div class="s">正在播放的视频会停止</div><div class="bt"><span class="pill f">取消</span><span class="pill">退出</span></div></div>
     <div class="safe"></div></div>
@@ -586,27 +583,28 @@ kbd{font-family:var(--mono);font-size:12px;font-weight:700;background:#1d2230;bo
   <div class="two">
     <div class="tv t-g"><div class="page"></div>
       <div class="lg">
+        <div class="l"><div class="ttl">扫码登录抖音</div><div class="qr"><i></i><div class="mask"><span class="ms">visibility_off</span>请先勾选同意协议<br>后显示二维码</div></div><div class="sub">二维码 2 分钟内有效，过期自动刷新</div></div>
+        <div class="r">
+          <div class="step"><b>1</b>打开手机上的抖音</div>
+          <div class="step"><b>2</b>点左上角“扫一扫”</div>
+          <div class="step"><b>3</b>在手机上确认登录</div>
+          <div class="chk f"><i></i>我已阅读并同意用户协议和隐私政策</div>
+        </div>
+      </div><div class="safe"></div></div>
+    <div class="tv t-g"><div class="page"></div>
+      <div class="lg">
         <div class="l"><div class="ttl">扫码登录抖音</div><div class="qr"><i></i></div><div class="sub">二维码 2 分钟内有效，过期自动刷新</div></div>
         <div class="r">
           <div class="step"><b>1</b>打开手机上的抖音</div>
           <div class="step"><b>2</b>点左上角“扫一扫”</div>
           <div class="step"><b>3</b>在手机上确认登录</div>
-          <div class="chk"><i></i>我已阅读并同意用户协议和隐私政策</div>
-          <div class="it f" style="width:calc(var(--u)*420)"><span class="ms">dialpad</span>改用手机号登录</div>
+          <div class="chk f"><i><span class="ms" style="font-size:calc(var(--u)*28)">check</span></i>我已阅读并同意用户协议和隐私政策</div>
         </div>
-      </div><div class="safe"></div></div>
-    <div class="tv t-g"><div class="page"></div>
-      <div class="lg">
-        <div class="l" style="align-items:flex-start;text-align:left"><div class="ttl">手机号登录</div><div class="phone">138 1234 <em>____</em></div><div class="sub">输入 11 位手机号，验证码会发到这个号码</div>
-          <div class="chk f"><i></i>我已阅读并同意用户协议和隐私政策</div></div>
-        <div class="r" style="align-items:center"><div class="num">
-          <span>1</span><span>2</span><span>3</span><span>4</span><span class="f">5</span><span>6</span><span>7</span><span>8</span><span>9</span><span class="w">删除</span><span>0</span><span class="w">下一步</span>
-        </div></div>
       </div><div class="safe"></div></div>
   </div>
   <div class="two">
-    <ul class="list"><li><b>扫码</b>是默认方式：电视上不用打字。二维码、过期刷新和扫码结果都来自原生登录流程。</li><li>协议勾选要你自己按确定勾上，不会替你自动同意；没勾时扫码确认会提示先勾选。</li></ul>
-    <ul class="list"><li><b>手机号</b>：屏幕数字键盘输入号码，再输入 6 位验证码，验证码页用同一个键盘。遥控器上的数字键也能直接输入。</li><li>返回：先退回上一步，在第一步按返回就取消登录，回到原来的页面；登录成功后回到你刚才要做的操作。</li></ul>
+    <ul class="list"><li><b>只有扫码登录</b>：原包的登录流程里没有输入手机号的步骤（唯一的验证码步骤属于车机小度一键登录，号码由服务端下发），电视版不提供手机号登录，也不放“改用手机号”的入口。二维码、过期刷新和扫码结果都来自原生登录流程。</li><li><b>未勾选</b>（左图）：二维码被遮住，焦点在协议上；协议勾选要你自己按确定勾上，不会替你自动同意。</li></ul>
+    <ul class="list"><li><b>已勾选</b>（右图）：遮挡移开，显示原生二维码；再按确定可以取消勾选，二维码重新遮住。</li><li>返回：取消登录，回到原来的页面；登录成功后回到你刚才要做的操作。</li></ul>
   </div>
   <p class="note">登录页沿用原生登录的逻辑和接口，只把界面和遥控操作改成电视版。是否需要图形验证等额外步骤以原生实际流程为准，出现时按同样的遥控规则操作。</p>
 </section>
@@ -645,8 +643,8 @@ kbd{font-family:var(--mono);font-size:12px;font-weight:700;background:#1d2230;bo
     <tr><td>关注作者、作者作品</td><td>藏在底栏</td><td>右侧面板（03）</td></tr>
     <tr><td>背景音乐、话题</td><td>遥控器点不到</td><td>右侧面板，打开对应的视频网格（12）</td></tr>
     <tr><td>视频右侧“更多”</td><td>移除</td><td>右侧面板“播放设置”；原生的不感兴趣、举报如能读到也放这里</td></tr>
-    <tr><td>登录</td><td>原车机触屏登录页</td><td>电视版扫码登录和手机号登录（14）</td></tr>
-    <tr><td>原生设置页</td><td>没有入口</td><td>频道列表底部“设置”</td></tr>
+    <tr><td>登录</td><td>原车机触屏登录页</td><td>电视版扫码登录（14）；原包没有手机号登录</td></tr>
+    <tr><td>原生设置页</td><td>没有入口</td><td>频道列表底部“设置”，打开电视版设置页（播放完、画面、清屏、清晰度、双播放器、账号、关于）；不显示原生车机设置页</td></tr>
     <tr><td>关注里的直播头像条（先选人）</td><td>压缩隐藏</td><td>关注流顶部头像条和面板“只看某人”（07），频道列表“直播”组也有“我关注的直播”（09）</td></tr>
     <tr><td>讯飞语音控制</td><td>车机专用</td><td>依赖车机语音服务，电视上大概率用不了，暂不接</td></tr>
   </table></div>

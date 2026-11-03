@@ -1,5 +1,7 @@
 plugins { id 'java' }
 java { sourceCompatibility=JavaVersion.VERSION_1_8; targetCompatibility=JavaVersion.VERSION_1_8 }
+// Sources carry Chinese UI text; never depend on the shell locale (C/POSIX defaults to US-ASCII).
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
 sourceSets { main { java { srcDir '../carplay-tv-hook/src' } } }
 dependencies {
  compileOnly files('../android-sdk/platforms/android-34/android.jar')

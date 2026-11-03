@@ -42,6 +42,11 @@ public final class TvStyle {
 
     public static final Interpolator EASE = new DecelerateInterpolator();
 
+    /** False when the system animator scale is 0 (developer option / accessibility); motion then snaps. */
+    public static boolean animationsEnabled() {
+        return android.os.Build.VERSION.SDK_INT < 26 || android.animation.ValueAnimator.areAnimatorsEnabled();
+    }
+
     public static int px(Context c, float value) {
         return Math.max(1, Math.round(value * c.getResources().getDisplayMetrics().widthPixels / 1920f));
     }
@@ -145,14 +150,14 @@ public final class TvStyle {
     public static void enter(View v, float dx) {
         v.animate().cancel();
         v.setVisibility(View.VISIBLE);
-        if (!NavViewport.animationsEnabled()) { v.setAlpha(1f); v.setTranslationX(0f); return; }
+        if (!TvStyle.animationsEnabled()) { v.setAlpha(1f); v.setTranslationX(0f); return; }
         v.setAlpha(0f); v.setTranslationX(dx);
         v.animate().alpha(1f).translationX(0f).setDuration(IN_MS).setInterpolator(EASE).withEndAction(null).start();
     }
 
     public static void exit(View v, float dx, Runnable after) {
         v.animate().cancel();
-        if (!NavViewport.animationsEnabled() || v.getVisibility() != View.VISIBLE) { v.setVisibility(View.GONE); v.setAlpha(1f); v.setTranslationX(0f); if (after != null) after.run(); return; }
+        if (!TvStyle.animationsEnabled() || v.getVisibility() != View.VISIBLE) { v.setVisibility(View.GONE); v.setAlpha(1f); v.setTranslationX(0f); if (after != null) after.run(); return; }
         v.animate().alpha(0f).translationX(dx).setDuration(OUT_MS).setInterpolator(EASE).withEndAction(() -> {
             v.setVisibility(View.GONE); v.setAlpha(1f); v.setTranslationX(0f); if (after != null) after.run();
         }).start();

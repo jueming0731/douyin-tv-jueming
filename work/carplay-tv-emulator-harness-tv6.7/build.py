@@ -30,9 +30,8 @@ assets=build/'assets'
 if assets.exists():shutil.rmtree(assets)
 shutil.copytree(home/'assets',assets)
 shutil.copytree(workspace/'work/carplay-tv-patch/assets/tv',assets/'tv')
-production_names=['TransitionPolicy.java','PlaybackLayout.java','AspectSizing.java','TvTheme.java',
-                  'NavViewport.java','RightViewport.java','CommentDrawer.java','PlayerBar.java',
-                  'CompactSocialColumn.java','ExitConfirmation.java','AuthorContent.java','ModalNavigation.java','ProfileGridDensity.java']
+# v5: playback presentation only (cover barrier, fit, aspect); the pre-v5 chrome classes are gone.
+production_names=['TransitionPolicy.java','PlaybackLayout.java','AspectSizing.java','TvTheme.java']
 production=[workspace/'work/carplay-tv-hook/src/org/tv/douyin/patch'/name for name in production_names]
 fixtures=sorted((home/'src').rglob('*.java'))
 run(java/'bin/javac','--release','8','-cp',android,'-d',classes,*production,*fixtures)

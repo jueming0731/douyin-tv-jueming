@@ -39,6 +39,9 @@ with tempfile.TemporaryDirectory(prefix='checks-',dir=HERE) as temp:
  p=subprocess.run([str(ROOT/'work/android-sdk/build-tools/34.0.0/d8'),'--lib',str(ANDROID),'--min-api','21','--output',str(dex),str(jar)],cwd=ROOT,capture_output=True,text=True,env=environment)
  if p.returncode:raise RuntimeError(p.stdout+p.stderr)
  results.append('All production D8 min-api21 passed: '+str((dex/'classes.dex').stat().st_size)+' bytes (no APK installed)')
+ # Smali -> helper linkage: every patched invoke must still hit a public static helper with the exact descriptor.
+ results.append(run(['python3',TESTS/'check-hook-signatures.py']))
+ results.append(run(['python3',TESTS/'check-follow.py']))
 report={'results':results,'source_sha256':{name:hashlib.sha256((SRC/name).read_bytes()).hexdigest() for name in ['QualityPolicy.java','MediaSourceResolver.java','CandidateReadiness.java','NativePreload.java','FeedModes.java','AutoAdvance.java','NativeRequestGuard.java','PublicMediaHeaders.java','TransitionPolicy.java','WatchHistory.java']},'native_sha256':{str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in [ROOT/'work/carplay-tv-patch/smali_classes4'/s for s in ['f/b/a/a/a/q0/e/o.smali','f/b/a/a/a/d/n/r0/l.smali','f/b/a/a/a/q0/e/f.smali','f/b/a/a/a/q0/e/c.smali','f/b/a/a/a/q0/e/c$a$b.smali','f/b/a/a/a/q0/e/c$c.smali','f/b/a/a/a/q0/h/f.smali','f/b/a/a/a/q0/h/h.smali','f/b/a/a/a/q0/h/f$d.smali','f/b/a/a/a/q0/h/i.smali','com/ss/android/ugc/aweme/feed/adapter/VideoViewHolder.smali','com/ss/android/ugc/aweme/carplay/autoplay/AutoPlayManager.smali','com/ss/android/ugc/aweme/profile/api/UserManager.smali']]},'network_requests':0,'tv_actions':0}
 for path in (ROOT/'work/carplay-tv-patch/smali_classes4').rglob('*.smali'):
  if '# TV_PUBLIC_' in path.read_text():report['native_sha256'][str(path.relative_to(ROOT))]=hashlib.sha256(path.read_bytes()).hexdigest()

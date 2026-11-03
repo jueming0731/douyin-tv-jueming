@@ -1,0 +1,1062 @@
+package org.tv.douyin.patch;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Canvas;
+import android.graphics.Outline;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
+import android.view.ViewParent;
+import android.view.ViewTreeObserver;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
+
+/**
+ * v5 fullscreen overlay for short-video feed pages (docs/tv-redesign-v5.html screens 01, 02, the
+ * follow avatar strip and "只看 @某某" pill of 07, and the author-live ring of 09 right image).
+ *
+ * <p>It is NOT a {@link TvUi.Layer}: the host creates one per Activity, adds {@link #view()} to the
+ * overlay BELOW every layer, and calls {@link #refresh(View)} about 4 Hz and on layout. Everything
+ * here is display-only, never focusable and never consumes keys; actions stay with the host
+ * (SocialActions etc.). All public methods must be called on the main thread; calls from another
+ * thread are re-posted to {@link TvUi.Host#ui()}.
+ *
+ * <p>What it draws, all inside the 96×54 safe area at 1920×1080 design pixels:
+ * <ul>
+ * <li>right rail (right 96, vertically centred): 84px author avatar with a 4px white ring and a red
+ * "+" badge (not followed) or a white check badge (followed); when the author is live, a red ring and
+ * a "直播中" label instead. Below it like / comment / favourite, outlined icons by default, like turns
+ * red filled when liked, favourite white filled when favourited, counts re-read every refresh.</li>
+ * <li>bottom-left caption (left 96, bottom 72, 760 wide): "@nickname" 34 bold, description 28 (max 2
+ * lines; fades to one line 3 s after playback of a new item starts, back to 2 lines while paused or
+ * {@link #setExpanded(boolean) expanded}), "♪ music" 24; plus a 380px bottom gradient.</li>
+ * <li>pause badge top-left and the thick progress bar with big mm:ss times at the bottom (02).</li>
+ * <li>central like burst + top chip, the bottom-right key hint, the one-time long-press hint, the
+ * follow avatar strip and the "只看 @某某" pill.</li>
+ * </ul>
+ *
+ * <p>Native views of every attached feed item that carries an Aweme are suppressed while this HUD
+ * lives: the item info overlay dor 0x7f0a1b47 (VideoViewHolder.mWidgetContainer) and the bottom
+ * gradient amu 0x7f0a083f get alpha 0 but stay VISIBLE (so performClick paths of SocialActions keep
+ * working), and the native pause UI byv 0x7f0a105f (VideoViewHolder.pauseContainer, holding mIvPlay
+ * 0x7f0a0ac6 and the car voice-guide list 0x7f0a1068) is forced GONE. This is enforced in a window
+ * pre-draw listener as well as on every refresh, because the native holder animates
+ * mWidgetContainer's alpha (VideoViewHolder a0()/b0()) and InlineDualPlayer.nativeUi sets the pause
+ * container VISIBLE on pause. {@link #release()} restores what was changed. Raw ads keep their native
+ * info overlay (ad disclosure) and get no rail/caption from us.
+ *
+ * <p>Native facts used (verified in work/carplay-tv-patch smali / res):
+ * <ul>
+ * <li>Aweme (smali_classes4/com/ss/android/ugc/aweme/feed/model/Aweme.smali): public getAid,
+ * getAuthor, getDesc, getMusic, getStatistics, getUserDigg()I, isRawAd()Z.</li>
+ * <li>User: public getNickname, getUid, getAvatarThumb()UrlModel, getFollowStatus()I, public field
+ * liveStatus:I. UrlModel: public getUrlList()List.</li>
+ * <li>Statistics f.b.a.a.a.d.m.e: getDiggCount()I, getComemntCount()I (native typo),
+ * getCollectCount()J. Music f.b.a.a.a.m0.a.a: getMusicName().</li>
+ * <li>Music line = native FeedBottomMusicDetailPresenter (f/b/a/a/a/d/a/a/h.smali): getMusicName()
+ * when music exists, otherwise string 0x7f11038c "%1$s－@%2$s" with 0x7f110389 "视频原声" and the
+ * author nickname.</li>
+ * <li>Favourite state = static AwemeKtx f.b.a.a.a.b.e0.a.b(Aweme)Z (same as SocialActions).</li>
+ * <li>Author live = LiveUtils f.a.a.b.x0.b (singleton in public static field b) public final
+ * e(Integer)Z on User.liveStatus — the same test that drives the native live ring and the avatar
+ * click into the live room (FeedRightAvatarPresenter). Self = UserManager.inst().getCurUserId()
+ * equal to author getUid (native hides the follow "+" for self).</li>
+ * <li>Holder lookup: ViewPager2.getCurrentItem(), child 0 RecyclerView.getChildViewHolder(View),
+ * ViewHolder.getAdapterPosition() == currentItem, VideoViewHolder.v() returns the Aweme.</li>
+ * <li>Item layout res/layout/APKTOOL_RENAMED_0x7f0d0067.xml (the one the feed adapter inflates).</li>
+ * </ul>
+ *
+ * <h3>Unverified</h3>
+ * <ul>
+ * <li>Nothing here has been run in a harness, the full application or on a television; geometry is
+ * from the spec, data paths from smali reading.</li>
+ * <li>Follow status 2 is assumed to mean mutual follow and is drawn as "followed" (check).</li>
+ * <li>Counts are whatever the native Aweme currently holds; whether the native digg/collect paths
+ * update Statistics in place after a like (rather than only userDigg) is not verified, so the count
+ * may lag until the item is re-fetched. No optimistic number is ever painted here.</li>
+ * <li>Avatars are bound through {@link HistoryImages#bind} with the first http(s) URL of the native
+ * UrlModel (the native multi-URL fallback list is not kept). Strip persons from live rooms (live SDK
+ * owner objects) use any object exposing getUrlList(); which getter returns it on the live owner class
+ * is not verified, so the integrator should pass a String URL or UrlModel it has verified.</li>
+ * <li>Caption collapse timing detects "playing" from {@link QualityPolicy#playbackSnapshot()} position
+ * advancing while {@link QualityPolicy#isPaused()} is false; with an unavailable snapshot the caption
+ * simply stays at two lines.</li>
+ * <li>When released, the pause container is restored VISIBLE only if native had shown it and playback
+ * is still paused; the info overlay is restored to the last native alpha we overrode (1 after a
+ * native show animation).</li>
+ * </ul>
+ */
+public final class FullscreenHud {
+    /** Native ids in feed item layout 0x7f0d0067 (verified in res/values/public.xml). */
+    public static final int ITEM_INFO = 0x7f0a1b47, ITEM_GRADIENT = 0x7f0a083f, ITEM_PAUSE = 0x7f0a105f;
+    private static final int STR_ORIGINAL_SOUND = 0x7f110389, STR_MUSIC_FORMAT = 0x7f11038c;
+    private static final String AWEME_KTX = "f.b.a.a.a.b.e0.a", LIVE_UTILS = "f.a.a.b.x0.b";
+    private static final String USER_MANAGER = "com.ss.android.ugc.aweme.profile.api.UserManager";
+    public static final String PREFS = "tv_playback", KEY_LONG_PRESS_HINT = "hint_long_press_v5";
+
+    private static final long CAPTION_COLLAPSE_MS = 3000, PROGRESS_LINGER_MS = 2000, KEY_HINT_MS = 3000;
+    private static final long LONG_PRESS_HINT_MS = 4000, STRIP_MS = 4000, CHIP_MS = 1500;
+    private static final int PROGRESS_HIDDEN = 0, PROGRESS_TRANSIENT = 1, PROGRESS_PAUSED = 2;
+    private static final int RING_NONE = 0, RING_WHITE = 1, RING_LIVE = 2;
+    private static final int STRIP_MAX = 11;
+    private static final int TEXT_SHADOW = 0x99000000;
+
+    /** One avatar of the follow strip (spec 07). Live people are drawn first with a red ring. */
+    public static final class StripPerson {
+        public final String name;
+        /** UrlModel (or any object with public getUrlList()), a String URL, or null. */
+        public final Object avatar;
+        public final boolean live;
+        public StripPerson(String name, Object avatar, boolean live) {
+            this.name = name == null ? "" : name.trim(); this.avatar = avatar; this.live = live;
+        }
+        /** From a native com.ss.android.ugc.aweme.profile.model.User: nickname, avatar thumb, live via LiveUtils. */
+        public static StripPerson fromUser(Object user) {
+            if (user == null) return null;
+            String name = text(call(user, "getNickname"));
+            if (name.isEmpty()) name = text(call(user, "getNickName"));
+            return new StripPerson(name, call(user, "getAvatarThumb"), authorLive(user));
+        }
+    }
+
+    private final TvUi.Host host;
+    private final Activity activity;
+    private final Handler ui;
+    private final FrameLayout root;
+    private final View gradient;
+    private final LinearLayout caption, rail, topLeft, progressBox, strip, keyHint;
+    private final TextView name, desc, music, badge, liveLabel, likeIcon, likeCount, commentIcon, commentCount, favIcon, favCount;
+    private final TextView onlyBadge, posText, durText, tip, burst, chip;
+    private final FrameLayout avatarBox, ringFrame;
+    private final View avatar;
+    private final LinearLayout pauseBadge;
+    private final Bar bar;
+    private final Map<String, String> glyphs = new HashMap<>();
+
+    private boolean released, visible = true, clean, expandedForced, hasFeed, stripShown, descCollapsed;
+    private Info shown;
+    private String lastKey, onlyPerson;
+    private long playedMs, lastTickMs, lastSession = Long.MIN_VALUE;
+    private int lastPos = -1, ringMode = -1, progressMode = PROGRESS_HIDDEN;
+    private long progressHideAt;
+    private String selfKey; private boolean selfValue;
+
+    private final Map<View, Suppressed> suppressed = new WeakHashMap<>();
+    private ViewTreeObserver observer;
+    private final ViewTreeObserver.OnPreDrawListener preDraw = new ViewTreeObserver.OnPreDrawListener() {
+        @Override public boolean onPreDraw() { enforceAll(); return true; }
+    };
+    private final Runnable progressTimeout = new Runnable() { @Override public void run() { if (progressMode == PROGRESS_TRANSIENT && SystemClock.uptimeMillis() >= progressHideAt) { progressMode = PROGRESS_HIDDEN; applyVisibility(); } } };
+    private final Runnable keyHintTimeout = new Runnable() { @Override public void run() { TvStyle.exit(keyHint, 0, null); } };
+    private final Runnable tipTimeout = new Runnable() { @Override public void run() { TvStyle.exit(tip, 0, null); } };
+    private final Runnable chipTimeout = new Runnable() { @Override public void run() { TvStyle.exit(chip, 0, null); } };
+    private final Runnable stripTimeout = new Runnable() { @Override public void run() { hideStrip(true); } };
+
+    /** Builds the (still detached) view tree. The host adds {@link #view()} to its overlay itself. */
+    public FullscreenHud(TvUi.Host host) {
+        this.host = host;
+        this.activity = host.activity();
+        this.ui = host.ui() != null ? host.ui() : new Handler(Looper.getMainLooper());
+        Context c = activity;
+
+        root = new FrameLayout(c);
+        root.setTag("carplay-tv-overlay");
+        root.setClipChildren(false); root.setClipToPadding(false);
+        root.setFocusable(false); root.setClickable(false);
+        root.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        root.setLayoutParams(new FrameLayout.LayoutParams(-1, -1));
+
+        // ---- bottom gradient (spec .vgrad: 380px, transparent → rgba(0,0,0,.72))
+        gradient = new View(c);
+        gradient.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0x00000000, 0xb8000000}));
+        root.addView(gradient, TvStyle.frame(-1, px(380), Gravity.BOTTOM));
+
+        // ---- caption (spec .ninfo)
+        caption = TvStyle.column(c);
+        name = shadow(TvStyle.text(c, "", 34, TvStyle.INK, true));
+        name.setSingleLine(true); name.setEllipsize(TextUtils.TruncateAt.END);
+        desc = shadow(TvStyle.text(c, "", 28, 0xebffffff, false));
+        desc.setMaxLines(2); desc.setEllipsize(TextUtils.TruncateAt.END);
+        music = shadow(TvStyle.text(c, "", 24, 0xb3ffffff, false));
+        music.setSingleLine(true); music.setEllipsize(TextUtils.TruncateAt.END);
+        caption.addView(name, new LinearLayout.LayoutParams(-1, -2));
+        caption.addView(desc, margins(new LinearLayout.LayoutParams(-1, -2), 0, 10, 0, 0));
+        caption.addView(music, margins(new LinearLayout.LayoutParams(-1, -2), 0, 10, 0, 0));
+        FrameLayout.LayoutParams cap = TvStyle.frame(px(760), -2, Gravity.BOTTOM | Gravity.START);
+        cap.leftMargin = px(TvStyle.SAFE_X); cap.bottomMargin = px(72);
+        root.addView(caption, cap);
+
+        // ---- right rail (spec .ncol / .au)
+        rail = TvStyle.column(c);
+        rail.setGravity(Gravity.CENTER_HORIZONTAL);
+        avatarBox = new FrameLayout(c); avatarBox.setClipChildren(false);
+        ringFrame = new FrameLayout(c);
+        avatar = roundImage(c);
+        ringFrame.addView(avatar, TvStyle.frame(px(84), px(84), Gravity.CENTER));
+        avatarBox.addView(ringFrame, TvStyle.frame(px(102), px(102), Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+        badge = TvStyle.icon(c, "add", 28, TvStyle.INK);
+        badge.setGravity(Gravity.CENTER);
+        FrameLayout.LayoutParams bp = TvStyle.frame(px(36), px(36), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        bp.topMargin = px(73);
+        avatarBox.addView(badge, bp);
+        liveLabel = TvStyle.text(c, "直播中", 18, TvStyle.INK, true);
+        liveLabel.setSingleLine(true);
+        liveLabel.setBackground(TvStyle.round(c, TvStyle.BRAND, 8));
+        liveLabel.setPadding(px(8), px(2), px(8), px(2));
+        avatarBox.addView(liveLabel, TvStyle.frame(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+        rail.addView(avatarBox, margins(new LinearLayout.LayoutParams(px(102), px(112)), 0, 0, 0, 25));
+        likeIcon = railIcon("favorite_border"); likeCount = railCount();
+        commentIcon = railIcon("chat_bubble_outline"); commentCount = railCount();
+        favIcon = railIcon("star_border"); favCount = railCount();
+        rail.addView(railItem(likeIcon, likeCount), new LinearLayout.LayoutParams(-2, -2));
+        rail.addView(railItem(commentIcon, commentCount), margins(new LinearLayout.LayoutParams(-2, -2), 0, 30, 0, 0));
+        rail.addView(railItem(favIcon, favCount), margins(new LinearLayout.LayoutParams(-2, -2), 0, 30, 0, 0));
+        FrameLayout.LayoutParams rp = TvStyle.frame(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL);
+        rp.rightMargin = px(TvStyle.SAFE_X) - px(9); // ring halo is outside the 84px avatar, like CSS box-shadow
+        root.addView(rail, rp);
+
+        // ---- progress (spec .pausebar)
+        progressBox = TvStyle.column(c);
+        LinearLayout times = TvStyle.line(c);
+        Typeface mono = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD);
+        posText = shadow(TvStyle.text(c, "--:--", 30, TvStyle.INK, true)); posText.setTypeface(mono);
+        durText = shadow(TvStyle.text(c, "--:--", 30, TvStyle.INK, true)); durText.setTypeface(mono);
+        times.addView(posText, new LinearLayout.LayoutParams(-2, -2));
+        times.addView(new View(c), new LinearLayout.LayoutParams(0, 1, 1f));
+        times.addView(durText, new LinearLayout.LayoutParams(-2, -2));
+        bar = new Bar(c);
+        progressBox.addView(times, new LinearLayout.LayoutParams(-1, -2));
+        progressBox.addView(bar, margins(new LinearLayout.LayoutParams(-1, px(38)), 0, 16 - 14, 0, -14));
+        FrameLayout.LayoutParams pp = TvStyle.frame(-1, -2, Gravity.BOTTOM);
+        pp.leftMargin = px(TvStyle.SAFE_X); pp.rightMargin = px(TvStyle.SAFE_X); pp.bottomMargin = px(64);
+        root.addView(progressBox, pp);
+
+        // ---- top-left column: "只看 @某某" pill, then the pause badge
+        topLeft = TvStyle.column(c);
+        onlyBadge = TvStyle.text(c, "", 24, TvStyle.INK, false);
+        onlyBadge.setSingleLine(true); onlyBadge.setEllipsize(TextUtils.TruncateAt.END);
+        onlyBadge.setMaxWidth(px(760));
+        onlyBadge.setBackground(glass(c, 0x8c0e1018, 999));
+        onlyBadge.setPadding(px(24), px(12), px(24), px(12));
+        topLeft.addView(onlyBadge, new LinearLayout.LayoutParams(-2, -2));
+        pauseBadge = TvStyle.line(c);
+        FrameLayout circle = new FrameLayout(c);
+        GradientDrawable disc = new GradientDrawable(); disc.setShape(GradientDrawable.OVAL); disc.setColor(0x29ffffff);
+        disc.setStroke(Math.max(1, px(1.5f)), 0x29ffffff);
+        circle.setBackground(disc);
+        circle.addView(TvStyle.icon(c, "pause", 34, TvStyle.INK), TvStyle.frame(-1, -1, Gravity.CENTER));
+        pauseBadge.addView(circle, new LinearLayout.LayoutParams(px(56), px(56)));
+        pauseBadge.addView(shadow(TvStyle.text(c, "已暂停", 30, TvStyle.INK, true)), margins(new LinearLayout.LayoutParams(-2, -2), 14, 0, 0, 0));
+        topLeft.addView(pauseBadge, new LinearLayout.LayoutParams(-2, -2));
+        FrameLayout.LayoutParams tl = TvStyle.frame(-2, -2, Gravity.TOP | Gravity.START);
+        tl.leftMargin = px(TvStyle.SAFE_X); tl.topMargin = px(TvStyle.SAFE_Y);
+        root.addView(topLeft, tl);
+
+        // ---- follow strip (spec .fstrip)
+        strip = TvStyle.line(c);
+        strip.setBackground(glass(c, 0x800e1018, 36));
+        strip.setPadding(px(26), px(16), px(26), px(16));
+        FrameLayout.LayoutParams sp = TvStyle.frame(-1, -2, Gravity.TOP);
+        sp.leftMargin = px(TvStyle.SAFE_X); sp.rightMargin = px(TvStyle.SAFE_X); sp.topMargin = px(TvStyle.SAFE_Y);
+        root.addView(strip, sp);
+
+        // ---- key hint (spec .toast, bottom-right)
+        keyHint = TvStyle.line(c);
+        keyHint.setBackground(glass(c, 0x9e141720, 14));
+        keyHint.setPadding(px(22), px(14), px(22), px(14));
+        keyHint.addView(keycap(c, "菜单", false));
+        keyHint.addView(TvStyle.text(c, "点赞评论", 24, TvStyle.INK, false));
+        keyHint.addView(keycap(c, "返回", false), margins(new LinearLayout.LayoutParams(-2, -2), 22, 0, 8, 0));
+        keyHint.addView(TvStyle.text(c, "换频道", 24, TvStyle.INK, false));
+        FrameLayout.LayoutParams kp = TvStyle.frame(-2, -2, Gravity.BOTTOM | Gravity.END);
+        kp.rightMargin = px(TvStyle.SAFE_X); kp.bottomMargin = px(72);
+        root.addView(keyHint, kp);
+
+        // ---- long-press hint (spec .tip)
+        tip = TvStyle.text(c, "长按确定可以点赞", 26, TvStyle.INK, false);
+        tip.setSingleLine(true);
+        tip.setBackground(glass(c, 0x9e141720, 999));
+        tip.setPadding(px(26), px(12), px(26), px(12));
+        FrameLayout.LayoutParams tp = TvStyle.frame(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        tp.bottomMargin = px(190);
+        root.addView(tip, tp);
+
+        // ---- like burst (spec .burst) and chip (spec .chipmsg)
+        burst = TvStyle.icon(c, "favorite", 240, TvStyle.BRAND);
+        root.addView(burst, TvStyle.frame(-2, -2, Gravity.CENTER));
+        chip = TvStyle.text(c, "", 26, TvStyle.INK, false);
+        chip.setSingleLine(true);
+        chip.setBackground(glass(c, 0x9e141720, 999));
+        chip.setPadding(px(30), px(14), px(30), px(14));
+        FrameLayout.LayoutParams chp = TvStyle.frame(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        chp.topMargin = px(72);
+        root.addView(chip, chp);
+
+        for (View v : new View[]{gradient, caption, rail, progressBox, topLeft, strip, keyHint, tip, burst, chip}) v.setVisibility(View.GONE);
+        onlyBadge.setVisibility(View.GONE); pauseBadge.setVisibility(View.GONE);
+    }
+
+    /** Root view (full-window FrameLayout, match_parent). Add it to the overlay below all layers. */
+    public View view() { return root; }
+
+    // ================================================================== public API
+
+    /**
+     * Re-read the current feed item and native playback state; call ~4 Hz and on layout, on the main
+     * thread. {@code pager} is the visible short-video ViewPager2 ({@link TvUi.Host#feedPager()}), or
+     * null on non-feed pages (rail, caption and progress then hide). Never fetches anything.
+     */
+    public void refresh(final View pager) {
+        if (!main()) { ui.post(new Runnable() { @Override public void run() { refresh(pager); } }); return; }
+        if (released) return;
+        long now = SystemClock.uptimeMillis();
+        hasFeed = pager != null && pager.isShown();
+        if (pager != null) suppressNative(pager);
+        Object aweme = hasFeed ? currentAweme(pager) : null;
+        Info info = aweme == null ? null : read(aweme);
+        boolean paused = false; QualityPolicy.PlaybackSnapshot snap = null;
+        if (hasFeed) {
+            try { paused = QualityPolicy.isPaused(); } catch (Throwable ignored) { paused = false; }
+            try { snap = QualityPolicy.playbackSnapshot(); } catch (Throwable ignored) { snap = null; }
+        }
+        bind(info);
+        updateCaption(info, paused, snap, now);
+        updateProgress(paused, snap, now);
+        applyVisibility();
+    }
+
+    /** The Aweme of the current page of {@code pager} (null when none / not a video page). Main thread. */
+    public Object currentAweme(View pager) {
+        Object holder = currentHolder(pager);
+        return holder == null ? null : call(holder, "v");
+    }
+
+    /**
+     * The RecyclerView.ViewHolder of the current page of a ViewPager2: child 0 RecyclerView,
+     * getChildViewHolder(child) with getAdapterPosition() == getCurrentItem() and a non-null holder.v()
+     * (VideoViewHolder → Aweme). Falls back to findViewHolderForAdapterPosition. Null when unavailable.
+     * Does not require the pager to be idle (display use); actions should keep SocialActions' checks.
+     */
+    public static Object currentHolder(View pager) {
+        if (!(pager instanceof ViewGroup)) return null;
+        try {
+            Object item = call(pager, "getCurrentItem");
+            if (!(item instanceof Number)) return null;
+            int current = ((Number) item).intValue();
+            View recycler = ((ViewGroup) pager).getChildAt(0);
+            if (!(recycler instanceof ViewGroup)) return null;
+            ViewGroup pages = (ViewGroup) recycler;
+            Method lookup = method(recycler.getClass(), "getChildViewHolder", View.class);
+            if (lookup != null) {
+                for (int i = 0; i < pages.getChildCount(); i++) {
+                    Object holder = lookup.invoke(recycler, pages.getChildAt(i));
+                    if (holder == null) continue;
+                    Object position = call(holder, "getAdapterPosition");
+                    if (position instanceof Number && ((Number) position).intValue() == current && call(holder, "v") != null) return holder;
+                }
+            }
+            Method byPosition = method(recycler.getClass(), "findViewHolderForAdapterPosition", int.class);
+            if (byPosition != null) {
+                Object holder = byPosition.invoke(recycler, current);
+                if (holder != null && call(holder, "v") != null) return holder;
+            }
+        } catch (Throwable unavailable) { /* not a supported pager */ }
+        return null;
+    }
+
+    /** true: keep the description at 2 lines (panel open etc.). false: back to the automatic 3 s fade. */
+    public void setExpanded(final boolean expanded) {
+        if (!main()) { ui.post(new Runnable() { @Override public void run() { setExpanded(expanded); } }); return; }
+        if (released || expandedForced == expanded) return;
+        expandedForced = expanded;
+        playedMs = 0;
+        if (expanded) setDescCollapsed(false, true);
+    }
+
+    /**
+     * Show the spec-02 progress bar (thick track, big mm:ss times). {@code paused} true: also the
+     * top-left "已暂停" badge, and the bar stays until playback resumes (then lingers 2 s). false
+     * (seek while playing): bar hides 2 s after the LAST call. Pass {@link QualityPolicy#isPaused()}.
+     */
+    public void showProgress(final boolean paused) {
+        if (!main()) { ui.post(new Runnable() { @Override public void run() { showProgress(paused); } }); return; }
+        if (released) return;
+        long now = SystemClock.uptimeMillis();
+        if (paused) {
+            progressMode = PROGRESS_PAUSED;
+            ui.removeCallbacks(progressTimeout);
+            playedMs = 0;
+            setDescCollapsed(false, true);
+            hideStrip(false);
+        } else {
+            progressMode = PROGRESS_TRANSIENT;
+            progressHideAt = now + PROGRESS_LINGER_MS;
+            ui.removeCallbacks(progressTimeout);
+            ui.postDelayed(progressTimeout, PROGRESS_LINGER_MS + 20);
+        }
+        ui.removeCallbacks(keyHintTimeout);
+        keyHint.animate().cancel(); keyHint.setVisibility(View.GONE); keyHint.setAlpha(1f);
+        try { renderProgress(QualityPolicy.playbackSnapshot()); } catch (Throwable ignored) { renderProgress(null); }
+        applyVisibility();
+    }
+
+    /** Central 240px heart (scale+fade) and the top chip "已点赞" / "已取消点赞". Call after the host
+     * dispatched the native like toggle; counts and icon state follow the native Aweme on refresh. */
+    public void likeBurst(final boolean nowLiked) {
+        if (!main()) { ui.post(new Runnable() { @Override public void run() { likeBurst(nowLiked); } }); return; }
+        if (released || !visible) return;
+        burst.setText(glyph(nowLiked ? "favorite" : "favorite_border"));
+        burst.setTextColor(nowLiked ? TvStyle.BRAND : TvStyle.INK);
+        if (nowLiked) burst.setShadowLayer(px(50), 0, 0, 0xb3fe2c55); else burst.setShadowLayer(px(12), 0, px(3), TEXT_SHADOW);
+        int h = root.getHeight() > 0 ? root.getHeight() : activity.getResources().getDisplayMetrics().heightPixels;
+        burst.setTranslationY(-0.06f * h); // spec: centre at 44% of the height
+        burst.animate().cancel();
+        burst.animate().setStartDelay(0);
+        burst.setVisibility(View.VISIBLE);
+        if (!TvStyle.animationsEnabled()) {
+            burst.setAlpha(1f); burst.setScaleX(1f); burst.setScaleY(1f);
+            ui.postDelayed(new Runnable() { @Override public void run() { burst.setVisibility(View.GONE); } }, 700);
+        } else {
+            burst.setAlpha(0f); burst.setScaleX(.5f); burst.setScaleY(.5f);
+            burst.animate().alpha(1f).scaleX(1.12f).scaleY(1.12f).setDuration(TvStyle.IN_MS).setInterpolator(TvStyle.EASE).withEndAction(new Runnable() {
+                @Override public void run() {
+                    burst.animate().scaleX(1f).scaleY(1f).setDuration(120).withEndAction(new Runnable() {
+                        @Override public void run() {
+                            burst.animate().alpha(0f).scaleX(1.25f).scaleY(1.25f).setStartDelay(360).setDuration(300).withEndAction(new Runnable() {
+                                @Override public void run() { burst.setVisibility(View.GONE); burst.setAlpha(1f); burst.setScaleX(1f); burst.setScaleY(1f); burst.animate().setStartDelay(0); }
+                            }).start();
+                        }
+                    }).start();
+                }
+            }).start();
+        }
+        chip.setText(nowLiked ? "已点赞" : "已取消点赞");
+        ui.removeCallbacks(chipTimeout);
+        TvStyle.enter(chip, 0);
+        ui.postDelayed(chipTimeout, CHIP_MS);
+    }
+
+    /** Bottom-right "菜单 点赞评论 · 返回 换频道" pill for 3 s. Host calls on the first video after each launch. */
+    public void showKeyHint() {
+        if (!main()) { ui.post(new Runnable() { @Override public void run() { showKeyHint(); } }); return; }
+        if (released || !visible || progressMode != PROGRESS_HIDDEN) return;
+        ui.removeCallbacks(keyHintTimeout);
+        TvStyle.enter(keyHint, 0);
+        ui.postDelayed(keyHintTimeout, KEY_HINT_MS);
+    }
+
+    /**
+     * One-time "长按确定可以点赞" above the progress bar for 4 s. Host calls on a pause; only the first
+     * call ever shows it (SharedPreferences "tv_playback" / "hint_long_press_v5", written on show).
+     * Returns true when it was shown now.
+     */
+    public boolean showLongPressHint() {
+        if (!main() || released || !visible) return false;
+        SharedPreferences prefs;
+        try { prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE); } catch (Throwable unavailable) { return false; }
+        if (prefs.getBoolean(KEY_LONG_PRESS_HINT, false)) return false;
+        prefs.edit().putBoolean(KEY_LONG_PRESS_HINT, true).apply();
+        ui.removeCallbacks(tipTimeout);
+        TvStyle.enter(tip, 0);
+        ui.postDelayed(tipTimeout, LONG_PRESS_HINT_MS);
+        return true;
+    }
+
+    /**
+     * Spec 07 top strip: "全部", then avatars (live people first, red ring + "直播" tag), then
+     * "菜单 选人" on the right. Display-only, never focusable; fades out after 4 s. Empty/null hides it.
+     * At most 11 people fit at 1080p; extra entries are dropped (live ones are kept first).
+     */
+    public void showFollowStrip(final List<StripPerson> people) {
+        if (!main()) { ui.post(new Runnable() { @Override public void run() { showFollowStrip(people); } }); return; }
+        if (released) return;
+        ui.removeCallbacks(stripTimeout);
+        ArrayList<StripPerson> ordered = new ArrayList<>();
+        if (people != null) {
+            for (StripPerson p : people) if (p != null && p.live) ordered.add(p);
+            for (StripPerson p : people) if (p != null && !p.live) ordered.add(p);
+        }
+        if (ordered.isEmpty() || !visible) { hideStrip(false); return; }
+        Context c = activity;
+        strip.removeAllViews();
+        TextView all = TvStyle.text(c, "全部", 26, TvStyle.INK, true);
+        all.setPadding(px(10), 0, px(10), 0);
+        strip.addView(all, new LinearLayout.LayoutParams(-2, -2));
+        int n = Math.min(STRIP_MAX, ordered.size());
+        for (int i = 0; i < n; i++) strip.addView(stripPerson(c, ordered.get(i)), margins(new LinearLayout.LayoutParams(px(104), -2), 26, 0, 0, 0));
+        strip.addView(new View(c), new LinearLayout.LayoutParams(0, 1, 1f));
+        LinearLayout hint = TvStyle.line(c);
+        hint.addView(keycap(c, "菜单", true));
+        hint.addView(TvStyle.text(c, "选人", 22, 0xffc3c9d6, false));
+        strip.addView(hint, margins(new LinearLayout.LayoutParams(-2, -2), 26, 0, 0, 0));
+        stripShown = true;
+        TvStyle.enter(strip, 0);
+        applyVisibility();
+        ui.postDelayed(stripTimeout, STRIP_MS);
+    }
+
+    /** Spec 07 right: top-left pill "只看 @某某" while the person mode plays; null clears it. */
+    public void setOnlyPerson(final String nickname) {
+        if (!main()) { ui.post(new Runnable() { @Override public void run() { setOnlyPerson(nickname); } }); return; }
+        if (released) return;
+        String value = nickname == null ? "" : nickname.trim();
+        while (value.startsWith("@")) value = value.substring(1).trim();
+        onlyPerson = value.isEmpty() ? null : value;
+        if (onlyPerson != null) onlyBadge.setText("只看 @" + onlyPerson);
+        applyVisibility();
+    }
+
+    /** false hides the whole HUD (a full page covers playback). Native suppression stays in force. */
+    public void setVisible(final boolean value) {
+        if (!main()) { ui.post(new Runnable() { @Override public void run() { setVisible(value); } }); return; }
+        if (released || visible == value) return;
+        visible = value;
+        if (!value) {
+            ui.removeCallbacks(keyHintTimeout); ui.removeCallbacks(tipTimeout); ui.removeCallbacks(chipTimeout);
+            for (View v : new View[]{keyHint, tip, chip, burst}) { v.animate().cancel(); v.setVisibility(View.GONE); v.setAlpha(1f); v.setScaleX(1f); v.setScaleY(1f); }
+            hideStrip(false);
+        }
+        applyVisibility();
+    }
+
+    /** Clean-screen preference (also usable while a right panel covers the rail): hides rail, caption
+     * and the gradient; pause badge, progress bar and transient hints keep working. */
+    public void setClean(final boolean value) {
+        if (!main()) { ui.post(new Runnable() { @Override public void run() { setClean(value); } }); return; }
+        if (released || clean == value) return;
+        clean = value;
+        applyVisibility();
+    }
+
+    /** Restore every native view this HUD changed, stop listeners/timers and detach the view. Idempotent. */
+    public void release() {
+        if (!main()) { ui.post(new Runnable() { @Override public void run() { release(); } }); return; }
+        if (released) return;
+        released = true;
+        for (Runnable r : new Runnable[]{progressTimeout, keyHintTimeout, tipTimeout, chipTimeout, stripTimeout}) ui.removeCallbacks(r);
+        try { if (observer != null && observer.isAlive()) observer.removeOnPreDrawListener(preDraw); } catch (Throwable ignored) {}
+        observer = null;
+        boolean paused = false;
+        try { paused = QualityPolicy.isPaused(); } catch (Throwable ignored) {}
+        for (Suppressed s : new ArrayList<>(suppressed.values())) s.restore(paused);
+        suppressed.clear();
+        for (View v : new View[]{burst, chip, tip, keyHint, strip, desc}) v.animate().cancel();
+        try { HistoryImages.bind(avatar, "", 1, 1); } catch (Throwable ignored) {}
+        ViewParent parent = root.getParent();
+        if (parent instanceof ViewGroup) { try { ((ViewGroup) parent).removeView(root); } catch (Throwable ignored) {} }
+    }
+
+    // ================================================================== native suppression
+
+    private static final class Suppressed {
+        final View info, shade, pause;
+        boolean hideInfo, infoTouched, shadeTouched, pauseTouched;
+        float infoRestore = 1f, shadeRestore = 1f; int pauseRestore = View.VISIBLE;
+        Suppressed(View item) {
+            info = item.findViewById(ITEM_INFO); shade = item.findViewById(ITEM_GRADIENT); pause = item.findViewById(ITEM_PAUSE);
+        }
+        void enforce() {
+            if (hideInfo) {
+                if (info != null && info.getAlpha() != 0f) {
+                    // Native shows the widget container with an alpha animation (VideoViewHolder.a0):
+                    // its resting target is 1, so that is what release restores.
+                    infoRestore = 1f; infoTouched = true;
+                    info.animate().cancel(); info.setAlpha(0f);
+                }
+                if (shade != null && shade.getAlpha() != 0f) {
+                    shadeRestore = shade.getAlpha(); shadeTouched = true;
+                    shade.animate().cancel(); shade.setAlpha(0f);
+                }
+            }
+            if (pause != null && pause.getVisibility() != View.GONE) {
+                pauseRestore = pause.getVisibility(); pauseTouched = true;
+                pause.setVisibility(View.GONE);
+            }
+        }
+        void restoreInfo() {
+            if (infoTouched && info != null && info.getAlpha() == 0f) info.setAlpha(infoRestore);
+            if (shadeTouched && shade != null && shade.getAlpha() == 0f) shade.setAlpha(shadeRestore);
+            infoTouched = false; shadeTouched = false;
+        }
+        void restore(boolean paused) {
+            restoreInfo();
+            if (pauseTouched && pause != null && pause.getVisibility() == View.GONE && paused) pause.setVisibility(pauseRestore);
+            pauseTouched = false;
+        }
+    }
+
+    private void suppressNative(View pager) {
+        ensurePreDraw(pager);
+        if (!(pager instanceof ViewGroup)) return;
+        View recycler = ((ViewGroup) pager).getChildAt(0);
+        if (!(recycler instanceof ViewGroup)) return;
+        Method lookup = method(recycler.getClass(), "getChildViewHolder", View.class);
+        if (lookup == null) return;
+        ViewGroup pages = (ViewGroup) recycler;
+        for (int i = 0; i < pages.getChildCount(); i++) {
+            View item = pages.getChildAt(i);
+            Object aweme = null;
+            try { Object holder = lookup.invoke(recycler, item); aweme = holder == null ? null : call(holder, "v"); }
+            catch (Throwable unsupported) { aweme = null; }
+            Suppressed s = suppressed.get(item);
+            if (aweme == null) {
+                if (s != null) { s.restore(false); suppressed.remove(item); }
+                continue;
+            }
+            if (s == null) { s = new Suppressed(item); suppressed.put(item, s); }
+            boolean hideInfo = !Boolean.TRUE.equals(call(aweme, "isRawAd"));
+            if (s.hideInfo && !hideInfo) s.restoreInfo();
+            s.hideInfo = hideInfo;
+            s.enforce();
+        }
+    }
+
+    private void ensurePreDraw(View pager) {
+        if (!pager.isAttachedToWindow()) return;
+        ViewTreeObserver vto = pager.getViewTreeObserver();
+        if (vto == observer && observer != null && observer.isAlive()) return;
+        try { if (observer != null && observer.isAlive()) observer.removeOnPreDrawListener(preDraw); } catch (Throwable ignored) {}
+        observer = null;
+        try { if (vto.isAlive()) { vto.addOnPreDrawListener(preDraw); observer = vto; } } catch (Throwable ignored) {}
+    }
+
+    private void enforceAll() {
+        if (released || suppressed.isEmpty()) return;
+        try { for (Suppressed s : suppressed.values()) if (s != null) s.enforce(); }
+        catch (Throwable ignored) { /* never break the native draw pass */ }
+    }
+
+    // ================================================================== native data
+
+    private static final class Info {
+        String key = "", nick = "", avatarUrl = "", desc = "", music = "";
+        int follow = -1; boolean hasAuthor, self, live, ad;
+        long digg = -1, comment = -1, collect = -1;
+        Boolean liked, favorited;
+    }
+
+    private Info read(Object aweme) {
+        Info info = new Info();
+        info.key = text(call(aweme, "getAid"));
+        if (info.key.isEmpty()) info.key = "@" + System.identityHashCode(aweme);
+        info.ad = Boolean.TRUE.equals(call(aweme, "isRawAd"));
+        Object author = call(aweme, "getAuthor");
+        if (author != null) {
+            info.hasAuthor = true;
+            info.nick = text(call(author, "getNickname")).trim();
+            info.avatarUrl = firstUrl(call(author, "getAvatarThumb"));
+            Object follow = call(author, "getFollowStatus");
+            info.follow = follow instanceof Number ? ((Number) follow).intValue() : -1;
+            info.live = authorLive(author);
+            info.self = isSelf(info.key, author);
+        }
+        info.desc = text(call(aweme, "getDesc")).trim();
+        Object m = call(aweme, "getMusic");
+        String musicName = m == null ? "" : text(call(m, "getMusicName")).trim();
+        info.music = !musicName.isEmpty() ? musicName : originalSound(info.nick);
+        Object stats = call(aweme, "getStatistics");
+        if (stats != null) {
+            info.digg = number(call(stats, "getDiggCount"));
+            Object comments = call(stats, "getComemntCount");
+            if (comments == null) comments = call(stats, "getCommentCount");
+            info.comment = number(comments);
+            info.collect = number(call(stats, "getCollectCount"));
+        }
+        Object digg = call(aweme, "getUserDigg");
+        info.liked = digg instanceof Number ? ((Number) digg).intValue() == 1 : null;
+        info.favorited = collected(aweme);
+        return info;
+    }
+
+    /** Native "%1$s－@%2$s" (0x7f11038c) with "视频原声" (0x7f110389), exactly like the bottom music module. */
+    private String originalSound(String nickname) {
+        try { return activity.getResources().getString(STR_MUSIC_FORMAT, activity.getResources().getString(STR_ORIGINAL_SOUND), nickname); }
+        catch (Throwable missing) { return "视频原声－@" + nickname; }
+    }
+
+    private boolean isSelf(String key, Object author) {
+        if (key.equals(selfKey)) return selfValue;
+        boolean self = false;
+        try {
+            String uid = text(call(author, "getUid"));
+            Object manager = Class.forName(USER_MANAGER).getMethod("inst").invoke(null);
+            String current = manager == null ? "" : text(call(manager, "getCurUserId"));
+            self = !uid.isEmpty() && uid.equals(current);
+        } catch (Throwable unavailable) { self = false; }
+        selfKey = key; selfValue = self;
+        return self;
+    }
+
+    private static Object liveUtils; private static Method liveTest; private static boolean liveChecked;
+    /** True when a native User is live per LiveUtils.e(User.liveStatus), the test behind the native
+     * live ring and the avatar click into the live room. Falls back to liveStatus == 1. Main thread. */
+    public static boolean authorLive(Object user) {
+        Object status = field(user, "liveStatus");
+        if (!(status instanceof Integer)) return false;
+        if (!liveChecked) {
+            liveChecked = true;
+            try {
+                Class<?> type = Class.forName(LIVE_UTILS);
+                liveUtils = type.getField("b").get(null);
+                liveTest = type.getMethod("e", Integer.class);
+            } catch (Throwable unavailable) { liveUtils = null; liveTest = null; }
+        }
+        if (liveUtils != null && liveTest != null) {
+            try { return Boolean.TRUE.equals(liveTest.invoke(liveUtils, status)); } catch (Throwable ignored) { /* fall through */ }
+        }
+        return ((Integer) status) == 1;
+    }
+
+    private static Method collectedTest; private static boolean collectedChecked;
+    private static Boolean collected(Object aweme) {
+        if (!collectedChecked) {
+            collectedChecked = true;
+            try {
+                for (Method m : Class.forName(AWEME_KTX).getMethods()) {
+                    Class<?>[] t = m.getParameterTypes();
+                    if (m.getName().equals("b") && Modifier.isStatic(m.getModifiers()) && t.length == 1 && t[0].isInstance(aweme) && m.getReturnType() == boolean.class) { collectedTest = m; break; }
+                }
+            } catch (Throwable unavailable) { collectedTest = null; }
+        }
+        if (collectedTest == null || !collectedTest.getParameterTypes()[0].isInstance(aweme)) return null;
+        try { return (Boolean) collectedTest.invoke(null, aweme); } catch (Throwable unavailable) { return null; }
+    }
+
+    private static String firstUrl(Object model) {
+        if (model == null) return "";
+        if (model instanceof CharSequence) return model.toString();
+        Object list = call(model, "getUrlList");
+        if (list instanceof List) for (Object value : (List<?>) list) {
+            String url = text(value);
+            if (url.startsWith("https://") || url.startsWith("http://")) return url;
+        }
+        return "";
+    }
+
+    // ================================================================== rendering
+
+    private void bind(Info info) {
+        Info previous = shown;
+        shown = info;
+        if (info == null) return;
+        setText(name, info.nick.isEmpty() ? "" : "@" + info.nick);
+        name.setVisibility(info.nick.isEmpty() ? View.GONE : View.VISIBLE);
+        setText(desc, info.desc);
+        desc.setVisibility(info.desc.isEmpty() ? View.GONE : View.VISIBLE);
+        setText(music, info.music.isEmpty() ? "" : "♪ " + info.music);
+        music.setVisibility(info.music.isEmpty() ? View.GONE : View.VISIBLE);
+
+        avatarBox.setVisibility(info.hasAuthor ? View.VISIBLE : View.GONE);
+        if (previous == null || !info.avatarUrl.equals(previous.avatarUrl)) HistoryImages.bind(avatar, info.avatarUrl, px(84), px(84));
+        int ring = info.live ? RING_LIVE : RING_WHITE;
+        if (ring != ringMode) { ringMode = ring; ringFrame.setBackground(ring(activity, 102, 84, ring)); }
+        liveLabel.setVisibility(info.live ? View.VISIBLE : View.GONE);
+        boolean showBadge = !info.live && !info.self && info.follow >= 0;
+        badge.setVisibility(showBadge ? View.VISIBLE : View.GONE);
+        if (showBadge) {
+            boolean followed = info.follow != 0;
+            String g = glyph(followed ? "check" : "add");
+            if (!g.contentEquals(badge.getText())) badge.setText(g);
+            int fill = followed ? TvStyle.INK : TvStyle.BRAND, ink = followed ? TvStyle.BRAND : TvStyle.INK;
+            if (badge.getCurrentTextColor() != ink || badge.getTag() != (Object) Boolean.valueOf(followed)) {
+                GradientDrawable dot = new GradientDrawable(); dot.setShape(GradientDrawable.OVAL); dot.setColor(fill);
+                badge.setBackground(dot); badge.setTextColor(ink); badge.setTag(Boolean.valueOf(followed));
+            }
+        }
+
+        boolean liked = Boolean.TRUE.equals(info.liked);
+        icon(likeIcon, liked ? "favorite" : "favorite_border", liked ? TvStyle.BRAND : TvStyle.INK);
+        setText(likeCount, info.digg < 0 ? "" : TvStyle.count(info.digg));
+        setText(commentCount, info.comment < 0 ? "" : TvStyle.count(info.comment));
+        boolean fav = Boolean.TRUE.equals(info.favorited);
+        icon(favIcon, fav ? "star" : "star_border", TvStyle.INK);
+        setText(favCount, info.collect < 0 ? "" : TvStyle.count(info.collect));
+    }
+
+    private void updateCaption(Info info, boolean paused, QualityPolicy.PlaybackSnapshot snap, long now) {
+        String key = info == null ? null : info.key;
+        if (key == null ? lastKey != null : !key.equals(lastKey)) {
+            lastKey = key; playedMs = 0; lastPos = -1; lastTickMs = now;
+            setDescCollapsed(false, false);
+        }
+        long elapsed = Math.max(0, Math.min(600, now - lastTickMs));
+        lastTickMs = now;
+        if (info == null) return;
+        if (snap != null && snap.session != lastSession) { lastSession = snap.session; lastPos = -1; }
+        if (paused) { playedMs = 0; lastPos = snap != null && snap.available ? snap.positionMs : -1; }
+        else if (snap != null && snap.available) {
+            if (lastPos >= 0 && snap.positionMs != lastPos) playedMs += elapsed;
+            lastPos = snap.positionMs;
+        }
+        boolean collapse = !expandedForced && !paused && playedMs >= CAPTION_COLLAPSE_MS && !info.desc.isEmpty();
+        setDescCollapsed(collapse, true);
+    }
+
+    private void setDescCollapsed(final boolean collapsed, boolean animate) {
+        if (descCollapsed == collapsed) return;
+        descCollapsed = collapsed;
+        desc.animate().cancel();
+        if (!animate || !TvStyle.animationsEnabled() || desc.getVisibility() != View.VISIBLE || !root.isShown()) {
+            desc.setMaxLines(collapsed ? 1 : 2); desc.setAlpha(1f); return;
+        }
+        // Alpha only; the line count changes while the text is invisible (no relayout mid-animation).
+        desc.animate().alpha(0f).setDuration(TvStyle.OUT_MS).setInterpolator(TvStyle.EASE).withEndAction(new Runnable() {
+            @Override public void run() {
+                desc.setMaxLines(descCollapsed ? 1 : 2);
+                desc.animate().alpha(1f).setDuration(TvStyle.IN_MS).setInterpolator(TvStyle.EASE).withEndAction(null).start();
+            }
+        }).start();
+    }
+
+    private void updateProgress(boolean paused, QualityPolicy.PlaybackSnapshot snap, long now) {
+        if (!hasFeed) { progressMode = PROGRESS_HIDDEN; ui.removeCallbacks(progressTimeout); return; }
+        if (progressMode == PROGRESS_PAUSED && !paused) {
+            progressMode = PROGRESS_TRANSIENT; progressHideAt = now + PROGRESS_LINGER_MS;
+            ui.removeCallbacks(progressTimeout); ui.postDelayed(progressTimeout, PROGRESS_LINGER_MS + 20);
+        } else if (progressMode == PROGRESS_TRANSIENT && paused && snap != null && snap.available) {
+            progressMode = PROGRESS_PAUSED; ui.removeCallbacks(progressTimeout);
+        } else if (progressMode == PROGRESS_TRANSIENT && now >= progressHideAt) {
+            progressMode = PROGRESS_HIDDEN;
+        }
+        if (progressMode != PROGRESS_HIDDEN) renderProgress(snap);
+    }
+
+    private void renderProgress(QualityPolicy.PlaybackSnapshot snap) {
+        boolean known = snap != null && snap.available && snap.durationMs > 0;
+        setText(posText, known ? TvStyle.time(snap.positionMs) : "--:--");
+        setText(durText, known ? TvStyle.time(snap.durationMs) : "--:--");
+        bar.set(known ? Math.min(1f, Math.max(0f, snap.positionMs / (float) snap.durationMs)) : 0f);
+    }
+
+    private void applyVisibility() {
+        if (released) return;
+        setVis(root, visible);
+        boolean content = visible && hasFeed && shown != null && !shown.ad;
+        boolean chrome = content && !clean;
+        boolean progress = visible && hasFeed && progressMode != PROGRESS_HIDDEN;
+        setVis(rail, chrome);
+        setVis(caption, chrome);
+        setVis(gradient, chrome || progress);
+        setVis(progressBox, progress);
+        boolean pausedBadge = progress && progressMode == PROGRESS_PAUSED;
+        boolean only = visible && onlyPerson != null && !stripShown;
+        setVis(pauseBadge, pausedBadge);
+        setVis(onlyBadge, only);
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) pauseBadge.getLayoutParams();
+        int top = only ? px(16) : px(72 - TvStyle.SAFE_Y);
+        if (lp.topMargin != top) { lp.topMargin = top; pauseBadge.setLayoutParams(lp); }
+        setVis(topLeft, pausedBadge || only);
+        if (progress && keyHint.getVisibility() == View.VISIBLE) { ui.removeCallbacks(keyHintTimeout); keyHint.animate().cancel(); keyHint.setVisibility(View.GONE); keyHint.setAlpha(1f); }
+    }
+
+    private void hideStrip(boolean animate) {
+        ui.removeCallbacks(stripTimeout);
+        if (!stripShown && strip.getVisibility() != View.VISIBLE) return;
+        Runnable done = new Runnable() { @Override public void run() { stripShown = false; strip.removeAllViews(); applyVisibility(); } };
+        if (animate) TvStyle.exit(strip, 0, done);
+        else { strip.animate().cancel(); strip.setVisibility(View.GONE); strip.setAlpha(1f); strip.setTranslationX(0f); done.run(); }
+    }
+
+    // ================================================================== view builders
+
+    private View stripPerson(Context c, StripPerson person) {
+        LinearLayout item = TvStyle.column(c);
+        item.setGravity(Gravity.CENTER_HORIZONTAL);
+        FrameLayout frame = new FrameLayout(c); frame.setClipChildren(false);
+        if (person.live) frame.setBackground(ring(c, 98, 80, RING_LIVE));
+        View image = roundImage(c);
+        HistoryImages.bind(image, firstUrl(person.avatar), px(80), px(80));
+        frame.addView(image, TvStyle.frame(px(80), px(80), Gravity.CENTER));
+        if (person.live) {
+            TextView tag = TvStyle.text(c, "直播", 20, TvStyle.INK, true);
+            tag.setSingleLine(true);
+            tag.setBackground(TvStyle.round(c, TvStyle.BRAND, 8));
+            tag.setPadding(px(10), px(2), px(10), px(2));
+            GradientDrawable dot = new GradientDrawable(); dot.setShape(GradientDrawable.OVAL); dot.setColor(TvStyle.INK);
+            dot.setSize(px(8), px(8));
+            tag.setCompoundDrawablesRelativeWithIntrinsicBounds(dot, null, null, null);
+            tag.setCompoundDrawablePadding(px(6));
+            tag.setGravity(Gravity.CENTER_VERTICAL);
+            frame.addView(tag, TvStyle.frame(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+        }
+        item.addView(frame, new LinearLayout.LayoutParams(px(98), px(98)));
+        TextView label = TvStyle.text(c, person.name, 20, TvStyle.INK, false);
+        label.setSingleLine(true); label.setEllipsize(TextUtils.TruncateAt.END); label.setGravity(Gravity.CENTER_HORIZONTAL);
+        item.addView(label, margins(new LinearLayout.LayoutParams(-1, -2), 0, 6, 0, 0));
+        return item;
+    }
+
+    private View roundImage(Context c) {
+        View image = HistoryImages.create(c);
+        image.setOutlineProvider(new ViewOutlineProvider() {
+            @Override public void getOutline(View view, Outline outline) { outline.setOval(0, 0, view.getWidth(), view.getHeight()); }
+        });
+        image.setClipToOutline(true);
+        image.setFocusable(false);
+        return image;
+    }
+
+    /** Ring halo drawn as the frame background: white 4px ring, or brand 4px + translucent 9px halo. */
+    private Drawable ring(Context c, int frame, int avatarSize, int mode) {
+        if (mode == RING_NONE) return null;
+        int f = px(frame), a = px(avatarSize), inner = a + 2 * px(4), outer = a + 2 * px(9);
+        GradientDrawable in = new GradientDrawable(); in.setShape(GradientDrawable.OVAL);
+        in.setColor(mode == RING_LIVE ? TvStyle.BRAND : TvStyle.INK);
+        if (mode == RING_WHITE) {
+            LayerDrawable d = new LayerDrawable(new Drawable[]{in});
+            int i = Math.max(0, (f - inner) / 2); d.setLayerInset(0, i, i, i, i);
+            return d;
+        }
+        GradientDrawable out = new GradientDrawable(); out.setShape(GradientDrawable.OVAL); out.setColor(0x59fe2c55);
+        LayerDrawable d = new LayerDrawable(new Drawable[]{out, in});
+        int o = Math.max(0, (f - outer) / 2), i = Math.max(0, (f - inner) / 2);
+        d.setLayerInset(0, o, o, o, o); d.setLayerInset(1, i, i, i, i);
+        return d;
+    }
+
+    private TextView railIcon(String iconName) {
+        TextView v = TvStyle.icon(activity, iconName, 54, TvStyle.INK);
+        v.setShadowLayer(px(8), 0, px(3), 0x80000000);
+        v.setTag(iconName);
+        return v;
+    }
+
+    private TextView railCount() {
+        TextView v = shadow(TvStyle.text(activity, "", 24, TvStyle.INK, false));
+        v.setSingleLine(true); v.setGravity(Gravity.CENTER_HORIZONTAL);
+        return v;
+    }
+
+    private LinearLayout railItem(TextView iconView, TextView count) {
+        LinearLayout item = TvStyle.column(activity);
+        item.setGravity(Gravity.CENTER_HORIZONTAL);
+        item.addView(iconView, new LinearLayout.LayoutParams(-2, -2));
+        item.addView(count, margins(new LinearLayout.LayoutParams(-2, -2), 0, 4, 0, 0));
+        return item;
+    }
+
+    private TextView keycap(Context c, String label, boolean filled) {
+        TextView v = TvStyle.text(c, label, 22, TvStyle.INK, true);
+        v.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+        v.setSingleLine(true);
+        if (filled) {
+            v.setBackground(TvStyle.round(c, 0x29ffffff, 10));
+            v.setPadding(px(12), px(2), px(12), px(2));
+        } else {
+            GradientDrawable d = TvStyle.round(c, 0x00000000, 8);
+            d.setStroke(px(2), 0x99ffffff);
+            v.setBackground(d);
+            v.setPadding(px(8), px(1), px(8), px(1));
+        }
+        v.setLayoutParams(margins(new LinearLayout.LayoutParams(-2, -2), 0, 0, 8, 0));
+        return v;
+    }
+
+    private GradientDrawable glass(Context c, int color, int radius) {
+        GradientDrawable d = TvStyle.round(c, color, radius);
+        d.setStroke(Math.max(1, px(1.5f)), 0x1fffffff);
+        return d;
+    }
+
+    private TextView shadow(TextView v) { v.setShadowLayer(px(6), 0, px(2), TEXT_SHADOW); return v; }
+
+    private void icon(TextView v, String iconName, int color) {
+        if (!iconName.equals(v.getTag())) { v.setText(glyph(iconName)); v.setTag(iconName); }
+        if (v.getCurrentTextColor() != color) v.setTextColor(color);
+    }
+
+    private String glyph(String iconName) {
+        String g = glyphs.get(iconName);
+        if (g == null) { g = String.valueOf(TvStyle.icon(activity, iconName, 10, TvStyle.INK).getText()); glyphs.put(iconName, g); }
+        return g;
+    }
+
+    private LinearLayout.LayoutParams margins(LinearLayout.LayoutParams lp, int l, int t, int r, int b) {
+        lp.setMargins(l == 0 ? 0 : px(l), t == 0 ? 0 : (t < 0 ? -px(-t) : px(t)), r == 0 ? 0 : px(r), b == 0 ? 0 : (b < 0 ? -px(-b) : px(b)));
+        return lp;
+    }
+
+    private int px(float v) { return TvStyle.px(activity, v); }
+
+    private static void setText(TextView v, String value) { if (!value.contentEquals(v.getText())) v.setText(value); }
+    private static void setVis(View v, boolean shown) { int target = shown ? View.VISIBLE : View.GONE; if (v.getVisibility() != target) { v.animate().cancel(); v.setAlpha(1f); v.setVisibility(target); } }
+    private static boolean main() { return Looper.myLooper() == Looper.getMainLooper(); }
+
+    /** Thick spec-02 track: 10px rgba(255,255,255,.28), white fill, 26px knob with a 6px halo. */
+    private static final class Bar extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rect = new RectF();
+        private float fraction = -1f;
+        Bar(Context c) { super(c); setFocusable(false); }
+        void set(float value) { if (Math.abs(value - fraction) > .0005f) { fraction = value; invalidate(); } }
+        @Override protected void onDraw(Canvas canvas) {
+            float w = getWidth(), h = getHeight(), cy = h / 2f, f = Math.max(0f, fraction);
+            float track = TvStyle.px(getContext(), 10), knob = TvStyle.px(getContext(), 13), halo = TvStyle.px(getContext(), 6);
+            paint.setColor(0x47ffffff);
+            rect.set(0, cy - track / 2f, w, cy + track / 2f);
+            canvas.drawRoundRect(rect, track / 2f, track / 2f, paint);
+            paint.setColor(0xffffffff);
+            rect.set(0, cy - track / 2f, w * f, cy + track / 2f);
+            if (w * f > 0) canvas.drawRoundRect(rect, track / 2f, track / 2f, paint);
+            float x = w * f;
+            paint.setColor(0x40ffffff); canvas.drawCircle(x, cy, knob + halo, paint);
+            paint.setColor(0xffffffff); canvas.drawCircle(x, cy, knob, paint);
+        }
+    }
+
+    // ================================================================== reflection (fail-safe)
+
+    private static final Object MISSING = new Object();
+    private static final Map<String, Object> methods = Collections.synchronizedMap(new HashMap<String, Object>());
+
+    /** Public no-arg method (inherited included), cached per class; null when absent or failing. */
+    static Object call(Object target, String methodName) {
+        if (target == null) return null;
+        Method m = method(target.getClass(), methodName);
+        if (m == null) return null;
+        try { return m.invoke(target); } catch (Throwable failure) { return null; }
+    }
+
+    private static Method method(Class<?> type, String methodName, Class<?>... params) {
+        StringBuilder key = new StringBuilder(type.getName()).append('#').append(methodName);
+        for (Class<?> p : params) key.append(',').append(p.getName());
+        String k = key.toString();
+        Object cached = methods.get(k);
+        if (cached == MISSING) return null;
+        if (cached instanceof Method) return (Method) cached;
+        Method found = null;
+        try { found = type.getMethod(methodName, params); } catch (Throwable absent) { found = null; }
+        methods.put(k, found == null ? MISSING : found);
+        return found;
+    }
+
+    private static Object field(Object target, String fieldName) {
+        if (target == null) return null;
+        try { return target.getClass().getField(fieldName).get(target); } catch (Throwable absent) { return null; }
+    }
+
+    private static long number(Object value) { return value instanceof Number ? ((Number) value).longValue() : -1; }
+    private static String text(Object value) { return value instanceof CharSequence ? value.toString() : ""; }
+}

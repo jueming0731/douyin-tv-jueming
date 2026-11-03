@@ -137,6 +137,22 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
     /** Short reason the selected row is not (yet) shown by the dual player; HUD diagnostics only. */
     static String reason() { return lastReason; }
 
+    private Object tintSource;
+    private int tintValue = TvStyle.DEFAULT_TINT;
+
+    /**
+     * v5 sheet tint from the foreground slot's 32×32 ambient frame (NativeExoSlot.background()),
+     * {@link TvStyle#DEFAULT_TINT} when this Activity's dual player shows nothing. Main thread.
+     */
+    static int frameTint(Activity activity) {
+        InlineDualPlayer p = activity == null ? null : players.get(activity);
+        NativeExoSlot slot = p == null || p.closed ? null : p.foreground;
+        Object frame = slot == null ? null : slot.background();
+        if (!(frame instanceof android.graphics.Bitmap)) return TvStyle.DEFAULT_TINT;
+        if (frame != p.tintSource) { p.tintSource = frame; p.tintValue = TvStyle.tintFrom((android.graphics.Bitmap) frame); }
+        return p.tintValue;
+    }
+
     // ---------------------------------------------------------------- native play gate
 
     private static final MediaSourceResolver.PlayInterceptor INTERCEPTOR = new MediaSourceResolver.PlayInterceptor() {
@@ -576,10 +592,15 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         Log.w(TAG, "failure " + reason);
         if (container != null) {
             if (status == null) {
-                status = new android.widget.TextView(activity); status.setTextColor(0xffffffff); status.setTextSize(18);
-                status.setGravity(android.view.Gravity.CENTER); status.setShadowLayer(4, 0, 1, 0xff000000);
+                // v5 pill: 62% dark glass, hairline, 28px white text (TvStyle tokens), centred.
+                status = TvStyle.text(activity, "", 28, TvStyle.INK, false);
+                status.setGravity(android.view.Gravity.CENTER);
+                android.graphics.drawable.GradientDrawable bg = TvStyle.round(activity, 0x9e141720, 28);
+                bg.setStroke(Math.max(1, TvStyle.px(activity, 1.5f)), 0x1fffffff);
+                status.setBackground(bg);
+                status.setPadding(TvStyle.px(activity, 36), TvStyle.px(activity, 20), TvStyle.px(activity, 36), TvStyle.px(activity, 20));
             }
-            if (status.getParent() != container) { if (status.getParent() instanceof ViewGroup) ((ViewGroup) status.getParent()).removeView(status); container.addView(status, new FrameLayout.LayoutParams(-1, -1)); }
+            if (status.getParent() != container) { if (status.getParent() instanceof ViewGroup) ((ViewGroup) status.getParent()).removeView(status); container.addView(status, new FrameLayout.LayoutParams(-2, -2, android.view.Gravity.CENTER)); }
             status.setText("双播放器无法播放：" + reason + "\n按确定重试，上下键切换"); status.setVisibility(View.VISIBLE); status.bringToFront();
         }
         toast("双播放器无法播放：" + reason);
@@ -590,7 +611,8 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         try { retries.remove((String) NativePlaybackSource.call(aweme, "getAid")); } catch (Exception ignored) {}
         clearFailure(); retryOrFail(aweme, "重试");
     }
-    private void toast(String text) { try { android.widget.Toast.makeText(activity, text, android.widget.Toast.LENGTH_SHORT).show(); } catch (RuntimeException ignored) {} }
+    /** v5 top hint pill of the hosting TvControls (never an Android Toast). */
+    private void toast(String text) { try { TvControls.hint(activity, text); } catch (RuntimeException ignored) {} }
 
     /** Settings off / fatal: original single player resumes the selected row. */
     private void handBackToNative(boolean restart) {
@@ -744,8 +766,10 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         View feed = pager.get(); if (feed == null) return;
         try {
             Object holder = holder(feed, aweme); if (holder == null) { nativeUiTicket = null; return; }
+            // v5: FullscreenHud owns the pause UI; the native pause container (car scrim, mIvPlay,
+            // voice guide) is never made visible again from here.
             Object pause = field(holder, "pauseContainer");
-            if (pause instanceof View) ((View) pause).setVisibility(play ? View.GONE : View.VISIBLE);
+            if (pause instanceof View) ((View) pause).setVisibility(View.GONE);
             try { holder.getClass().getMethod(play ? "l0" : "m0", boolean.class).invoke(holder, true); } catch (NoSuchMethodException absent) { /* other holder */ }
         } catch (Exception unavailable) { nativeUiTicket = null; }
     }

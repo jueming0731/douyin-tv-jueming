@@ -30,7 +30,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
 
-/** Remote focus over the original native controls. Never submits, consents or fills anything on bind. */
+/**
+ * Remote focus over the original native controls. Never submits, consents or fills anything on bind.
+ * v5: used only for native protocol dialogs (AwemeProtocolDialog hooks), CarplayContainerActivity
+ * pages and the native login steps other than the styled QR step; the focus ring is the v5 white one.
+ */
 public final class ModalNavigation {
     private static final Map<Dialog,State> dialogs=new WeakHashMap<>();
     private static final Map<Activity,State> activities=new WeakHashMap<>();
@@ -205,7 +209,8 @@ public final class ModalNavigation {
     private static void outline(View view,Prepared prepared){
         if(Build.VERSION.SDK_INT<23||inputLike(view)||prepared.outlined)return;
         Drawable original=prepared.foreground;
-        GradientDrawable stroke=new GradientDrawable();stroke.setColor(Color.TRANSPARENT);stroke.setCornerRadius(6*view.getResources().getDisplayMetrics().density);stroke.setStroke(Math.max(2,Math.round(2*view.getResources().getDisplayMetrics().density)),0xfffe2c55);
+        // v5 focus: white 4px ring, 22px radius (1920×1080 design pixels), no accent colour.
+        GradientDrawable stroke=new GradientDrawable();stroke.setColor(Color.TRANSPARENT);stroke.setCornerRadius(TvStyle.px(view.getContext(),22));stroke.setStroke(TvStyle.px(view.getContext(),4),TvStyle.FOCUS_FILL);
         StateListDrawable focus=new StateListDrawable();focus.addState(new int[]{android.R.attr.state_focused},stroke);focus.addState(new int[]{},new ColorDrawable(Color.TRANSPARENT));
         prepared.applied=original==null?focus:new LayerDrawable(new Drawable[]{original,focus});prepared.outlined=true;view.setForeground(prepared.applied);
     }

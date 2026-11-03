@@ -1,607 +1,1399 @@
 package org.tv.douyin.patch;
 
-import android.app.*;
-import android.os.*;
-import android.view.*;
-import android.widget.*;
-import android.graphics.*;
+import android.app.Activity;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.Rect;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.text.TextUtils;
 import android.util.Log;
-import java.util.*;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.TextureView;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewParent;
+import android.view.ViewTreeObserver;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+import java.lang.ref.WeakReference;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.WeakHashMap;
 
-/** Native navigation and playback controls. Original account, feed and decoder remain authoritative. */
-public final class TvControls {
+/**
+ * v5 host and router (docs/tv-redesign-v5.html). One instance per hosted Activity implements
+ * {@link TvUi.Host}: it owns the full-window overlay, the layer stack, the top hint pill and the
+ * per-Activity components, routes every remote key, and keeps the original playback, account and
+ * feed code authoritative underneath.
+ *
+ * <p>Smali entry points (unchanged descriptors): {@link #install(Activity)} from
+ * AmeSSActivity/CarPlayMainActivity onResume, {@link #release(Activity)} from onDestroy and
+ * {@link #key(Activity, KeyEvent)} from the added dispatchKeyEvent (true = consumed, false = the
+ * original super.dispatchKeyEvent runs). CarPlayMainActivity extends AmeSSActivity and both hooks call
+ * {@code key} with the same KeyEvent object when the first call returned false; the second call
+ * returns the remembered result for that exact event. {@link #feedPager(Activity)} and
+ * {@link #hint(Activity, String)} are package helpers for InlineDualPlayer and other classes.
+ *
+ * <p>Key model (spec key table). Native consent overlays (PrivacyControls) and blocking native
+ * windows come first. Then the TOP layer gets the key; the paired UP of any DOWN that a layer or this
+ * host consumed is swallowed (by keyCode + downTime), and a held key that already acted on one layer
+ * never repeats into the next one. With no layer open on a short-video feed:
+ * <ul>
+ * <li>↑ ↓ (and CHANNEL_UP/DOWN): {@link TransitionPolicy#movePager} ±1, hints 已经是第一条 / 正在加载更多.</li>
+ * <li>← →: {@link QualityPolicy#seekBy} ±10 s, held keys repeat every 180 ms and accelerate to 20 s
+ * and 30 s steps; the HUD progress bar shows.</li>
+ * <li>OK short press (released before 500 ms): {@link QualityPolicy#togglePlayback}; a pause shows the
+ * HUD pause badge (first pause ever: the long-press hint). OK long press (500 ms timer from the DOWN,
+ * or a release at ≥ 500 ms): like / unlike through {@link VideoActions#toggleLike} with the HUD heart;
+ * the same press never toggles pause and its UP is swallowed.</li>
+ * <li>MENU: {@link VideoPanel}. BACK: CarPlayMainActivity opens {@link ChannelList}; detail and
+ * theater pages return false so the native back finishes them. MEDIA_PLAY_PAUSE toggles.</li>
+ * </ul>
+ * While any layer, a blocking native window or the native consent overlay is showing:
+ * {@link AutoAdvance#setInteractionBlocked} true and
+ * {@link QualityPolicy#setSourceUpgradeVisible} false; with none, the visible source window is
+ * re-prepared ({@link MediaSourceResolver#prepareVisibleWindow}). Layers with
+ * {@link TvUi.Layer#shrinksVideo()} shrink the native content view 0x7f0a0776 (or the content child
+ * holding the feed) to the left with a compositor-only transform; {@link TvUi.Layer#coversPlayback()}
+ * layers pause playback on open and resume it on close if it was playing.
+ *
+ * <p>Per Activity ({@link TvActivities#of}):
+ * <ul>
+ * <li>MAIN: {@link LegacyChromeSuppressor}, {@link FullscreenHud}, VideoPanel, ChannelList (with
+ * ExitDialog), SearchPage, ProfilePage, SettingsPage and grid pages. When the native content is not
+ * a short-video feed (discover/theater/live grids, a feed that never appeared) an opaque TV backdrop
+ * hides the car page and the channel list opens by itself (unless a channel selection is pending).</li>
+ * <li>FEED_DETAIL (DetailActivity, ImmersiveVideoActivity): suppressor, HUD, VideoPanel, grids; BACK
+ * is native. A detail opened for 只看某人 shows the HUD pill and its 全部动态 finishes it.</li>
+ * <li>LIVE: {@link LiveRoom} gets keys before native dispatch; MENU opens its panel; BACK native.</li>
+ * <li>LOGIN: {@link LoginPage} only (keys it does not take go to ModalNavigation, BACK native).</li>
+ * <li>AUTHOR / MUSIC / TOPIC: covered by the matching {@link GridPage}; SETTINGS: covered by
+ * {@link SettingsPage}; closing the cover finishes the Activity.</li>
+ * <li>CONTAINER: suppressor + ModalNavigation over the native content; REPORT / OTHER: suppressor
+ * only. BACK native.</li>
+ * </ul>
+ *
+ * <p>Native facts used here (verified in work/carplay-tv-patch smali): feed adapter
+ * {@code f.b.a.a.a.d.g.n} (public field {@code b:ViewPager2}) identifies a short-video feed pager;
+ * content container {@code ahs 0x7f0a0776}; feed item ids LongPressLayout 0x7f0a0dc6 and
+ * KeepSurfaceTextureView dh4 0x7f0a1a3d; login gate {@code public static
+ * f.b.a.a.a.h0.g.j(Class, g$d, String, g$f, String[])} (g$d is a public interface with {@code a()V},
+ * g$f an enum with HOST_PROFILE), the same call CarplayMenuFragment makes for 我的 when logged out;
+ * it shows the login on the current AmeSSActivity through {@code showLoginDialog}.
+ *
+ * <h3>Unverified</h3>
+ * <ul>
+ * <li>Nothing here has run in a component harness, a full online application run or on a
+ * television; every behaviour is from source and smali reading.</li>
+ * <li>The h0.g.j login gate is called with a no-op success callback from any Activity; that it
+ * opens the native QR login there (and not only from CarplayMenuFragment) is inferred from smali.
+ * If it throws, {@link NativeAccount#open} (main Activity only) is used.</li>
+ * <li>Long press relies on the DOWN timestamp; remotes that send DOWN and UP together on release can
+ * only produce short presses (the spec's known shortcoming).</li>
+ * <li>Pausing for a full page uses {@link QualityPolicy#togglePlayback}; when the native player
+ * restarts by itself on resume behind a page, it is paused again once its position is seen moving.</li>
+ * <li>Frame tint comes from the dual player's 32×32 ambient capture, else a 16×9 TextureView
+ * readback of the current item; SurfaceView playback has no tint (default blue-grey).</li>
+ * <li>ModalNavigation is also used for login steps other than the styled QR step (SMS / check-self),
+ * because their native buttons are not remote-focusable otherwise.</li>
+ * </ul>
+ */
+public final class TvControls implements TvUi.Host {
+    private static final String TAG = "CarplayTV";
+    private static final String PREFS = "tv_playback";
+    private static final int NAVIGATION_VERSION = 6;
+    static final int CONTENT_ID = 0x7f0a0776, LONG_PRESS_LAYOUT = 0x7f0a0dc6, TEXTURE_ID = 0x7f0a1a3d;
+    private static final String FEED_ADAPTER = "f.b.a.a.a.d.g.n";
+    private static final String VIEW_PAGER2 = "androidx.viewpager2.widget.ViewPager2";
+    private static final String OVERLAY_TAG = "carplay-tv-overlay";
+    private static final long TICK_MS = 250, LONG_PRESS_MS = 500, HINT_MS = 2500, SEEK_REPEAT_MS = 180;
+    private static final long PAGER_CACHE_MS = 120, TINT_CACHE_MS = 800, LAYOUT_THROTTLE_MS = 60;
+    private static final long NON_FEED_GRACE_MS = 600, FEED_MISSING_MS = 5000, ONLY_PERSON_TTL_MS = 15000;
+    private static final Object HOST_OWNER = new Object();
+
     private static TvControls active;
-    private static final Map<Activity,java.lang.ref.WeakReference<TvControls>> controllers=new WeakHashMap<>();
+    private static final Map<Activity, WeakReference<TvControls>> controllers = new WeakHashMap<>();
+    /** The bottom-right key hint shows on the first feed video after process start only. */
+    private static boolean keyHintShown;
+    /** 只看某人: the person whose works the next DetailActivity plays. */
+    private static String pendingOnlyName;
+    private static long pendingOnlyAt;
+    private static NativeLists.Source onlySource;
+    /** Last native following list (for 只看某人 inside a detail page as well). */
+    private static List<VideoPanel.Person> followPeople = Collections.emptyList();
+    private static List<FullscreenHud.StripPerson> followStrip = Collections.emptyList();
+    /** Strong reference to the login success callback handed to the native SoftReference. */
+    private static Object loginCallback;
+
     private final Activity activity;
+    private final TvActivities.Kind kind;
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private final Map<View, Integer> hidden = new WeakHashMap<>();
-    private final Set<Integer> consumed = new HashSet<>();
-    private final NavigationController navigation;
-    private boolean fullscreen, applying, pointer, closed, clean, suspended, restoreHistoryFocus;
-    private float cx = .52f, cy = .45f;
+    private final ArrayList<TvUi.Layer> stack = new ArrayList<>();
+    private final Set<TvUi.Layer> transientLayers = new HashSet<>();
+    private final Map<Integer, Consumed> consumed = new HashMap<>();
+    private final Viewport viewport = new Viewport();
+
     private FrameLayout overlay;
-    private PlayerBar toolbar;
-    private DesktopChrome chrome;
-    private Cursor cursor;
-    private PlaybackHud hud;
-    private FollowContent followContent;
-    private ProfileContentLayout profileContentLayout;
-    private AuthorContent authorContent;
-    private HistoryContent historyContent;
-    private CommentDrawer commentDrawer;
-    private ExitConfirmation exitConfirmation;
-    private CommentActions.State commentTarget,commentStatus;
-    private View remoteContent;
-    private int commentReturnFocus;
-    private String commentReturnKey="";
-    private int exitReturnLevel;
-    private String exitReturnLabel="";
-    private boolean exitReturning;
-    private long exitReturnUntil;
-    private boolean enteringContentRight, commentReturning;
-    private long enteringRightDownTime=-1,lastRightDownTime=-1;
-    private int commentRestoreGeneration;
-    private SocialActions.State menuTarget, menuStatus;
-    private long lastSeekAt, switchSequence;
-    private boolean interactionBlocked, menuHasVideo;
-    private ViewTreeObserver.OnGlobalLayoutListener observer;
+    private View backdrop;
+    private TextView hintView, specialView;
+    private LegacyChromeSuppressor suppressor;
+    private FullscreenHud hud;
+    private VideoPanel videoPanel;
+    private ChannelList channelList;
+    private SearchPage searchPage;
+    private ProfilePage profilePage;
+    private SettingsPage settingsPage;
+    private LiveRoom liveRoom;
+    private LiveRoom.Panel livePanel;
+    private LoginPage loginPage;
+    /** Activity-level page (author/music/topic/settings Activities): closing it finishes the Activity. */
+    private TvUi.Layer cover;
+    private ViewTreeObserver.OnGlobalLayoutListener layoutListener;
+    private ViewTreeObserver observed;
+
+    private boolean closed, suspended, attached, interactionBlocked;
+    private int tickCount;
+    // dedupe of the double dispatch on CarPlayMainActivity
+    private KeyEvent lastEvent;
+    private long lastEventTime, lastEventDown;
+    private int lastEventAction, lastEventCode, lastEventRepeat;
+    private boolean lastResult;
+    // OK long press
+    private long okDown;
+    private boolean okLong;
+    // seek / tap
+    private long lastSeekAt, lastTapAt, switchSequence;
+    // caches
+    private View pagerCache;
+    private long pagerAt;
+    private int tintValue = TvStyle.DEFAULT_TINT;
+    private long tintAt;
+    private long lastLayoutPass;
+    private boolean layoutPassPosted;
+    // state
+    private boolean lastPaused, coverPaused, resumeOnUncover, nonFeed, inFollow, onlyMode;
+    /** The native consent overlay (PrivacyControls, inside android.R.id.content) is showing. */
+    private boolean consent;
+    private int coverPos = -1;
+    private long lastCoverToggle, nonFeedSince, feedMissingSince, followEnteredAt, followingLoadedAt, stackChangedAt;
+    private View tintItem;
+    private NativeLists.Source followingSource;
+
+    private static final class Consumed {
+        final long downTime; final Object owner;
+        Consumed(long downTime, Object owner) { this.downTime = downTime; this.owner = owner; }
+    }
 
     private TvControls(Activity activity) {
         this.activity = activity;
-        android.content.SharedPreferences prefs = activity.getSharedPreferences("tv_playback", 0);
-        if (prefs.getInt("navigation_version", 0) < 5) prefs.edit().putBoolean("pointer", false).putInt("navigation_version", 5).apply();
-        pointer = prefs.getBoolean("pointer", false);
-        clean = prefs.getBoolean("clean", false);
-        FeedModes.initialize(activity); PlaybackLayout.initialize(activity); QualityPolicy.init(activity); WatchHistory.init(activity);
-        navigation = new NavigationController(activity);
+        this.kind = TvActivities.of(activity);
+        try { migrate(); } catch (Throwable error) { Log.w(TAG, "v5 preference migration failed", error); }
+        try { FeedModes.initialize(activity); } catch (Throwable ignored) {}
+        try { PlaybackLayout.initialize(activity); } catch (Throwable ignored) {}
+        try { QualityPolicy.init(activity); } catch (Throwable ignored) {}
+        try { WatchHistory.init(activity); } catch (Throwable ignored) {}
     }
+
+    /** navigation_version 6 drops the pointer mode; the first v5 run resets the hidden feed filter. */
+    private void migrate() {
+        SharedPreferences prefs = activity.getApplicationContext().getSharedPreferences(PREFS, 0);
+        SharedPreferences.Editor edit = prefs.edit();
+        boolean changed = false;
+        if (prefs.getInt("navigation_version", 0) < NAVIGATION_VERSION) { edit.putInt("navigation_version", NAVIGATION_VERSION).remove("pointer"); changed = true; }
+        boolean resetFeed = !prefs.getBoolean("v5_migrated", false);
+        if (resetFeed) { edit.putBoolean("v5_migrated", true); changed = true; }
+        if (changed) edit.apply();
+        if (resetFeed && FeedModes.getMode(activity) != FeedModes.MIXED) {
+            try { FeedModes.setMode(activity, FeedModes.MIXED); } catch (Throwable refreshFailed) { Log.w(TAG, "feed mode reset saved; native refresh unavailable"); }
+            Log.i(TAG, "v5 migration: feed mode reset to mixed");
+        }
+    }
+
+    // =====================================================================================
+    // Smali entry points
+    // =====================================================================================
+
     public static void install(Activity activity) {
-        InlineDualPlayer.install(activity);
-        if (active != null && active.activity == activity) return;
-        if (active != null) active.suspend();
-        java.lang.ref.WeakReference<TvControls> reference=controllers.get(activity);TvControls existing=reference==null?null:reference.get();
-        active=existing!=null&&!existing.closed?existing:new TvControls(activity);controllers.put(activity,new java.lang.ref.WeakReference<>(active));
-        active.resume();
+        if (activity == null) return;
+        try { InlineDualPlayer.install(activity); } catch (Throwable error) { Log.w(TAG, "dual player install failed", error); }
+        TvControls controller = controller(activity);
+        if (controller != null && controller.closed) controller = null;
+        if (active != null && active != controller) active.suspend();
+        if (controller == null) {
+            controller = new TvControls(activity);
+            controllers.put(activity, new WeakReference<>(controller));
+        }
+        active = controller;
+        try { controller.resume(); } catch (Throwable error) { Log.w(TAG, "v5 host resume failed", error); }
     }
+
     public static void release(Activity activity) {
+        if (activity == null) return;
         View root = activity.findViewById(android.R.id.content);
-        PlaybackLayout.releaseRoot(root); PrivacyControls.releaseRoot(root); TransitionPolicy.releaseRoot(root);
-        CompactSocialColumn.releaseRoot(root); TvTheme.releaseRoot(root);
-        ModalNavigation.release(activity);
-        java.lang.ref.WeakReference<TvControls> reference=controllers.remove(activity);TvControls controller=reference==null?null:reference.get();
-        if(controller==null&&active!=null&&active.activity==activity)controller=active;
-        if(controller!=null)controller.close();if(active!=null&&active.activity==activity)active=null;
+        try { PlaybackLayout.releaseRoot(root); } catch (Throwable ignored) {}
+        try { PrivacyControls.releaseRoot(root); } catch (Throwable ignored) {}
+        try { TransitionPolicy.releaseRoot(root); } catch (Throwable ignored) {}
+        try { ModalNavigation.release(activity); } catch (Throwable ignored) {}
+        WeakReference<TvControls> reference = controllers.remove(activity);
+        TvControls controller = reference == null ? null : reference.get();
+        if (controller == null && active != null && active.activity == activity) controller = active;
+        if (controller != null) { try { controller.close(); } catch (Throwable error) { Log.w(TAG, "v5 host close failed", error); } }
+        if (active != null && active.activity == activity) active = null;
     }
+
+    public static boolean key(Activity activity, KeyEvent event) {
+        TvControls controller = controller(activity);
+        return controller != null && event != null && controller.dispatch(event);
+    }
+
     /** The visible short-video feed pager of this Activity, or null on grids/live/other pages. */
     static View feedPager(Activity activity) {
-        if (active == null || active.activity != activity || active.closed || active.suspended) return null;
-        return active.findPager(active.root());
+        TvControls controller = controller(activity);
+        if (controller == null || controller.closed || controller.suspended) return null;
+        return controller.feedPager();
     }
-    public static boolean key(Activity activity, KeyEvent event) { return active != null && active.activity == activity && active.handle(event); }
-    private int px(int value) { return Math.max(1, Math.round(value * activity.getResources().getDisplayMetrics().widthPixels / 1920f)); }
-    private FrameLayout root() { return activity.findViewById(android.R.id.content); }
-    private void close() {
-        InlineDualPlayer.release(activity);
-        boolean current=active==this;closed = true; cancelCommentReturn();
-        if(current){QualityPolicy.setSourceUpgradeVisible(false);MediaSourceResolver.invalidateWindow();MediaSourceResolver.cancelPendingPlay();}
-        ui.removeCallbacksAndMessages(null);
-        if(commentDrawer!=null)commentDrawer.release();
-        if(exitConfirmation!=null)exitConfirmation.release();
-        if(followContent!=null)followContent.release();
-        if(authorContent!=null)authorContent.release();
-        if(profileContentLayout!=null)profileContentLayout.release();
-        if(historyContent!=null)historyContent.release();
-        if (toolbar != null) toolbar.dismissImmediately();
-        if (hud != null) hud.setVisibility(View.GONE);
-        if(current)AutoAdvance.setInteractionBlocked(false);
-        if (observer != null) activity.getWindow().getDecorView().getViewTreeObserver().removeOnGlobalLayoutListener(observer);
-        if (chrome != null) chrome.release();
-        CompactSocialColumn.releaseRoot(root()); TvTheme.releaseRoot(root());
-        navigation.onChanged(null); navigation.onSelectionRequested(null); navigation.onContentRequested(null); navigation.onAccountRequested(null); navigation.onExitRequested(null); navigation.exit(); ModalNavigation.release(activity);
-        restoreHidden();
-        if (fullscreen || chrome != null) { guideline(.1f); activity.getWindow().getDecorView().setSystemUiVisibility(0); fullscreen = false; }
-        if (overlay != null && overlay.getParent() instanceof ViewGroup) ((ViewGroup) overlay.getParent()).removeView(overlay);
-        if(current)PlaybackLayout.setFullscreen(false);
+
+    /** Process-wide hint sink (replaces every Toast of our code): top pill of that Activity's host. */
+    public static void hint(final Activity activity, final String text) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            new Handler(Looper.getMainLooper()).post(() -> hint(activity, text));
+            return;
+        }
+        TvControls controller = controller(activity);
+        if (controller == null) controller = active;
+        if (controller != null && !controller.closed) controller.hint(text);
+        else Log.i(TAG, "hint (no host): " + text);
     }
-    /** Keep adapted background pages intact while a native child Activity is on top. */
-    private void suspend(){
-        suspended=true;cancelCommentReturn();ui.removeCallbacksAndMessages(null);
-        QualityPolicy.setSourceUpgradeVisible(false);MediaSourceResolver.invalidateWindow();MediaSourceResolver.cancelPendingPlay();
-        if(authorContent!=null)authorContent.pause();
-        if(historyContent!=null){restoreHistoryFocus=restoreHistoryFocus||historyContent.hasRemoteFocus();historyContent.blur();}
-        if(toolbar!=null)toolbar.dismissImmediately();if(hud!=null)hud.setVisibility(View.GONE);
-        if(navigation.isActive())navigation.exit();if(chrome!=null)chrome.hideImmediately();
-        ui.removeCallbacksAndMessages(null);AutoAdvance.setInteractionBlocked(false);
+
+    private static TvControls controller(Activity activity) {
+        if (activity == null) return null;
+        WeakReference<TvControls> reference = controllers.get(activity);
+        TvControls controller = reference == null ? null : reference.get();
+        if (controller == null && active != null && active.activity == activity) controller = active;
+        return controller;
     }
-    private void resume(){
-        suspended=false;
-        if(overlay==null){attach();return;}
-        PlaybackLayout.setFullscreen(fullscreen);refreshContent();if(fullscreen)applyFullscreen();
-        if(restoreHistoryFocus&&historyContent!=null&&HistoryContent.isShowing(activity))historyContent.focus();restoreHistoryFocus=false;
-        if(observer!=null)observer.onGlobalLayout();ui.removeCallbacks(tick);ui.post(tick);
-    }
-    private void attach() {
-        if (closed || activity.isFinishing() || root() == null) return;
-        overlay = new FrameLayout(activity); overlay.setTag("carplay-tv-overlay"); overlay.setClipChildren(false);
-        root().addView(overlay, new FrameLayout.LayoutParams(-1, -1));
-        followContent=new FollowContent(activity,overlay);
-        profileContentLayout=new ProfileContentLayout(activity);
-        authorContent=new AuthorContent(activity);
-        historyContent=new HistoryContent(activity,overlay,new HistoryContent.Actions(){
-            public void onReturnToNavigation(){navigation.enterNavigation();}
-            public void onMessage(String value){message(value);}
-            public void onPlaybackRequested(){restoreHistoryFocus=historyContent!=null&&historyContent.hasRemoteFocus();MediaSourceResolver.invalidateWindow();closeContent();}
-        });
-        commentDrawer=new CommentDrawer(activity,this::commentsClosed);
-        exitConfirmation=new ExitConfirmation(activity,new ExitConfirmation.Actions(){
-            public void onConfirm(){activity.finish();}
-            public void onCancel(){exitReturning=true;exitReturnUntil=SystemClock.uptimeMillis()+1500;ui.post(restoreAfterExit);}
-        });
-        if (navigation.hasSidebar() && !navigation.sections().isEmpty()) { chrome = new DesktopChrome(activity, overlay, navigation, this::settings); guideline(0f); }
-        toolbar = new PlayerBar(activity, new PlayerBar.Actions() {
-            public void play() { tapVideo(findPager(root())); }
-            public void seek(int delta) { TvControls.this.seek(delta); }
-            public void seekTo(int value) { QualityPolicy.seekTo(value); }
-            public boolean autoNext() { return AutoAdvance.isEnabled(activity); }
-            public void autoNext(boolean enabled) { AutoAdvance.setEnabled(activity, enabled); }
-            public boolean clean() { return clean; }
-            public void clean(boolean enabled) { setClean(enabled); }
-            public boolean fullscreen() { return fullscreen; }
-            public void fullscreen(boolean enabled) { setFullscreen(enabled); }
-            public void settings() { openBottom(); }
-            public void interacted() { if(menuOpen())interactionChanged();else reveal(); }
-            public int mode() { return FeedModes.getMode(activity); }
-            public void mode(int value) { FeedModes.setMode(activity, value); }
-            public int quality() { return QualityPolicy.getQuality(activity); }
-            public void quality(int value) { QualityPolicy.setQuality(activity, value); if(findPager(root())!=null)QualityPolicy.applyCurrentQuality(); }
-            public boolean crop() { return PlaybackLayout.isCrop(activity); }
-            public void crop(boolean enabled) { PlaybackLayout.setCrop(activity, enabled); }
-            public boolean dualPlayer() { return InlineDualPlayer.isEnabled(activity); }
-            public void dualPlayer(boolean enabled) { InlineDualPlayer.setEnabled(activity, enabled); message(enabled?"已开启双播放器：下一条提前解码，切换无黑场":"已切回原版单播放器"); }
-            public boolean pointer() { return pointer; }
-            public void pointer(boolean enabled) { setPointer(enabled); }
-            public boolean hasVideo() { return menuHasVideo; }
-            public boolean canAuthor() { return menuStatus!=null&&menuStatus.canAuthor; }
-            public void author() { openAuthor(); }
-            public boolean canLike() { return menuStatus != null && menuStatus.canLike; }
-            public boolean canComment() { return commentStatus!=null&&commentStatus.available&&commentStatus.canOpen; }
-            public boolean canFavorite() { return menuStatus != null && menuStatus.canFavorite; }
-            public boolean liked() { return menuStatus != null && menuStatus.liked; }
-            public boolean favorited() { return menuStatus != null && menuStatus.favorited; }
-            public void like() { dispatchSocial(true, menuTarget); }
-            public void comments() { openComments(); }
-            public void favorite() { dispatchSocial(false, menuTarget); }
-            public void dismiss() { closeBottom(); }
-            public void exit() { showExitConfirmation(); }
-        });
-        overlay.addView(toolbar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
-        hud = new PlaybackHud(activity);
-        FrameLayout.LayoutParams hp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.RIGHT);
-        hp.topMargin=px(32); hp.rightMargin=px(44); overlay.addView(hud,hp);
-        cursor = new Cursor(); overlay.addView(cursor, new FrameLayout.LayoutParams(px(28), px(28), Gravity.TOP | Gravity.LEFT));
-        navigation.onSelectionRequested(()->{MediaSourceResolver.invalidateWindow();closeContent();});
-        navigation.onContentRequested(this::enterContent);
-        navigation.onAccountRequested(this::openAccount);
-        navigation.onExitRequested(this::showExitConfirmation);
-        navigation.onChanged(() -> {
-            if(navigation.isActive()&&commentDrawer!=null&&!readingComments())commentDrawer.finishViewport();
-            if (chrome != null) { chrome.refresh(); if (navigation.isActive()) chrome.show(); else chrome.hide(); }
-            if(navigation.isActive() && toolbar != null && !toolbar.isRemoteFocused())toolbar.setVisibility(View.GONE);
-            if(historyContent!=null)historyContent.setNavigationInset(navigation.isActive()&&chrome!=null?chrome.dockWidth():0);
-            interactionChanged();
-        });
-        observer = () -> {
-            if (closed || suspended || applying) return;
-            boolean blocked = blocked();
-            refreshContent();
-            if (fullscreen) applyFullscreen();
-            if (chrome != null) { chrome.state(fullscreen, blocked); chrome.refresh(); }
-            View feedPager = findPager(root());
-            boolean feed = feedPager != null;
-            if(!feed&&menuOpen())closeBottom();
-            syncSourceWindow(feedPager,blocked);
-            if (blocked) suspendControls();
-            else if (!feed && !menuOpen()) toolbar.setVisibility(View.GONE);
-            if (blocked || !pointer) cursor.setVisibility(View.GONE); else positionCursor();
-            hideId(root(), new int[]{0x7f0a1a24, 0x7f0a1a2a}); // the old car-sized seekbar is replaced by the thin native bar
-            hideVideoMore(root());
-            if (clean) hideVideoInfo();
-            CompactSocialColumn.apply(root(),toolbar); TvTheme.compactCaptions(root());
-            syncInteractionBlock();
-        };
-        activity.getWindow().getDecorView().getViewTreeObserver().addOnGlobalLayoutListener(observer);
-        ModalNavigation.bind(activity);
-        setFullscreen(true);
-        toolbar.dismissImmediately();
+
+    // =====================================================================================
+    // Lifecycle
+    // =====================================================================================
+
+    private void resume() {
+        if (closed) return;
+        boolean wasSuspended = suspended;
+        suspended = false;
+        if (!attached) attach();
+        if (!attached) return;
+        if (feedKind()) { PlaybackLayout.setFullscreen(true); ui.post(PlaybackLayout::refitAll); }
+        try { activity.getWindow().getDecorView().setSystemUiVisibility(5894); } catch (Throwable ignored) {}
+        if (kind == TvActivities.Kind.MAIN && LiveEntry.enteredAt() != 0 && !LiveEntry.pending()) LiveEntry.clearEntry();
+        if (wasSuspended) { pagerCache = null; pagerAt = 0; tintAt = 0; }
+        layoutPass();
+        ui.removeCallbacks(tick);
         ui.post(tick);
-        Log.i("CarplayTV", "desktop navigation and compact playback bar attached");
     }
-    private boolean menuOpen() { return toolbar != null && toolbar.isRemoteFocused(); }
-    private boolean readingComments(){return commentDrawer!=null&&commentDrawer.isOpen();}
-    private boolean confirmingExit(){return exitConfirmation!=null&&exitConfirmation.isShowing();}
-    private boolean blocked() { return confirmingExit() || PrivacyControls.hasOverlay(root()) || !activity.getWindow().getDecorView().hasWindowFocus() || ModalNavigation.hasBlockingWindow(activity); }
-    private void suspendControls() {
-        if(menuOpen())toolbar.dismissImmediately();
-        else if(toolbar!=null)toolbar.setVisibility(View.GONE);
-        if(hud!=null)hud.setVisibility(View.GONE);
-        if(navigation.isActive()&&!confirmingExit()&&!exitReturning)navigation.exit();
-        interactionChanged();
+
+    /** Another Activity is in front: keep layers and state, stop timers and global side effects. */
+    private void suspend() {
+        if (suspended || closed) return;
+        suspended = true;
+        ui.removeCallbacks(tick);
+        cancelLongPress();
+        consumed.clear();
+        hideHintNow();
+        QualityPolicy.setSourceUpgradeVisible(false);
+        MediaSourceResolver.invalidateWindow();
+        MediaSourceResolver.cancelPendingPlay();
+        AutoAdvance.setInteractionBlocked(false);
+        interactionBlocked = false;
     }
+
+    private void close() {
+        if (closed) return;
+        boolean current = active == this;
+        closed = true;
+        try { InlineDualPlayer.release(activity); } catch (Throwable ignored) {}
+        if (current) {
+            QualityPolicy.setSourceUpgradeVisible(false);
+            MediaSourceResolver.invalidateWindow();
+            MediaSourceResolver.cancelPendingPlay();
+            AutoAdvance.setInteractionBlocked(false);
+        }
+        cancelLongPress();
+        for (TvUi.Layer layer : new ArrayList<>(stack)) { try { layer.onClose(); } catch (Throwable ignored) {} }
+        stack.clear();
+        if (channelList != null) { try { channelList.directory().cancelPending(); } catch (Throwable ignored) {} }
+        if (kind == TvActivities.Kind.MAIN) { try { LiveEntry.cancel(); } catch (Throwable ignored) {} }
+        if (followingSource != null) { try { followingSource.release(); } catch (Throwable ignored) {} followingSource = null; }
+        if (hud != null) { try { hud.release(); } catch (Throwable ignored) {} }
+        if (liveRoom != null) { try { liveRoom.release(); } catch (Throwable ignored) {} }
+        if (loginPage != null) { try { loginPage.release(); } catch (Throwable ignored) {} }
+        if (suppressor != null) { try { suppressor.release(); } catch (Throwable ignored) {} }
+        try { LoginPage.restoreGuide(activity); } catch (Throwable ignored) {}
+        viewport.release();
+        if (observed != null && layoutListener != null) { try { if (observed.isAlive()) observed.removeOnGlobalLayoutListener(layoutListener); } catch (Throwable ignored) {} }
+        try { View decor = activity.getWindow().getDecorView(); decor.getViewTreeObserver().removeOnGlobalLayoutListener(layoutListener); } catch (Throwable ignored) {}
+        if (overlay != null && overlay.getParent() instanceof ViewGroup) ((ViewGroup) overlay.getParent()).removeView(overlay);
+        ui.removeCallbacksAndMessages(null);
+    }
+
+    private void attach() {
+        if (closed || activity.isFinishing() || activity.getWindow() == null) return;
+        FrameLayout root = root();
+        if (root == null) return;
+        overlay = new FrameLayout(activity);
+        overlay.setTag(OVERLAY_TAG);
+        overlay.setClipChildren(false);
+        overlay.setClipToPadding(false);
+        overlay.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        root.addView(overlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        backdrop = new View(activity);
+        backdrop.setBackground(new LayerDrawable(new Drawable[]{new ColorDrawable(TvStyle.PAGE_BG), TvStyle.page(activity, TvStyle.DEFAULT_TINT)}));
+        backdrop.setVisibility(View.GONE);
+        backdrop.setClickable(true);
+        overlay.addView(backdrop, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        if (kind != TvActivities.Kind.LOGIN) suppressor = new LegacyChromeSuppressor(activity);
+        if (feedKind()) {
+            try { hud = new FullscreenHud(this); overlay.addView(hud.view(), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)); }
+            catch (Throwable error) { hud = null; Log.w(TAG, "HUD unavailable", error); }
+            specialView = pill(28);
+            specialView.setVisibility(View.GONE);
+            overlay.addView(specialView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+            videoPanel = new VideoPanel(this, panelListener);
+        }
+        if (kind == TvActivities.Kind.MAIN) channelList = new ChannelList(this);
+        if (kind == TvActivities.Kind.LIVE && LiveRoom.applies(activity)) {
+            try { liveRoom = new LiveRoom(this); overlay.addView(liveRoom.view(), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)); }
+            catch (Throwable error) { liveRoom = null; Log.w(TAG, "live room controller unavailable", error); }
+        }
+
+        hintView = pill(26);
+        hintView.setSingleLine(true);
+        hintView.setEllipsize(TextUtils.TruncateAt.END);
+        hintView.setMaxWidth(px(1400));
+        hintView.setVisibility(View.GONE);
+        // Z beats child order in the overlay: the hint must stay above every sheet (lists use 30px).
+        hintView.setElevation(px(80));
+        FrameLayout.LayoutParams hp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        hp.topMargin = px(72);
+        overlay.addView(hintView, hp);
+
+        layoutListener = () -> { if (!closed && !suspended) layoutPass(); };
+        observed = activity.getWindow().getDecorView().getViewTreeObserver();
+        observed.addOnGlobalLayoutListener(layoutListener);
+        attached = true;
+
+        switch (kind) {
+            case LOGIN:
+                ModalNavigation.bind(activity);
+                try { loginPage = new LoginPage(this); open(loginPage); } catch (Throwable error) { loginPage = null; Log.w(TAG, "login page unavailable", error); }
+                break;
+            case CONTAINER:
+                ModalNavigation.bind(activity);
+                break;
+            case AUTHOR: {
+                String[] a = TvActivities.authorArgs(activity);
+                if (a != null) openCover(GridPage.author(this, a[0], a[1], a[2].isEmpty() ? "作者作品" : a[2]));
+                break;
+            }
+            case MUSIC: {
+                String[] a = TvActivities.musicArgs(activity);
+                if (a != null) openCover(GridPage.music(this, a[0], ""));
+                break;
+            }
+            case TOPIC: {
+                String[] a = TvActivities.topicArgs(activity);
+                if (a != null) openCover(GridPage.topic(this, a[0], a[1]));
+                break;
+            }
+            case SETTINGS:
+                openCover(settings());
+                break;
+            case FEED_DETAIL:
+                if (pendingOnlyName != null && SystemClock.uptimeMillis() - pendingOnlyAt < ONLY_PERSON_TTL_MS) {
+                    onlyMode = true;
+                    if (hud != null) hud.setOnlyPerson(pendingOnlyName);
+                    if (videoPanel != null) { videoPanel.setFollowChannel(true); videoPanel.setFollowPeople(followPeople); }
+                }
+                pendingOnlyName = null;
+                break;
+            default:
+                break;
+        }
+        Log.i(TAG, "v5 host attached kind=" + kind + " activity=" + activity.getClass().getName());
+    }
+
+    private boolean feedKind() { return kind == TvActivities.Kind.MAIN || kind == TvActivities.Kind.FEED_DETAIL; }
+
+    private void openCover(TvUi.Layer layer) {
+        if (layer == null) return;
+        cover = layer;
+        open(layer);
+    }
+
+    // =====================================================================================
+    // Periodic work
+    // =====================================================================================
+
     private final Runnable tick = new Runnable() {
-        public void run() {
+        @Override public void run() {
             if (closed || suspended) return;
-            boolean blocked=blocked();
-            if(exitReturning&&!blocked)ui.post(restoreAfterExit);
-            refreshContent();pruneHidden();
-            View feedPager=findPager(root());
-            syncSourceWindow(feedPager,blocked);
-            if(blocked)suspendControls();
-            if (toolbar != null && toolbar.getVisibility() == View.VISIBLE) {
-                if(menuOpen()&&feedPager==null)closeBottom();
-                if(menuOpen()){menuHasVideo=feedPager!=null;menuStatus=SocialActions.read(menuHasVideo?root():null);commentStatus=CommentActions.read(menuHasVideo?root():null);}
-                toolbar.update();
-            }
-            if (chrome != null) {
-                chrome.state(fullscreen, blocked);
-                if(navigation.isActive())chrome.refresh();
-            }
-            if(menuOpen()&&!blocked)updateHud();
-            if (pointer) positionCursor();
-            syncInteractionBlock();
-            ui.postDelayed(this, 1000);
+            tickCount++;
+            try { periodic(); } catch (Throwable error) { Log.w(TAG, "v5 tick failed", error); }
+            ui.postDelayed(this, TICK_MS);
         }
     };
-    private final Runnable hideBar = this::hideIdleBar;
-    private void hideIdleBar() {
-        if(confirmingExit()||readingComments())return;
-        if(navigation.isActive())navigation.exit();
-        if(chrome!=null)chrome.hide();
-        if(toolbar!=null&&!menuOpen())toolbar.setVisibility(View.GONE);
-        if(clean)hideVideoInfo();
+
+    private void periodic() {
+        View pager = feedPager();
+        for (TvUi.Layer layer : new ArrayList<>(stack)) { try { layer.tick(); } catch (Throwable error) { Log.w(TAG, "layer tick failed " + layer.getClass().getSimpleName(), error); } }
+        if (liveRoom != null) { try { liveRoom.refresh(); } catch (Throwable ignored) {} }
+        boolean slow = tickCount % 4 == 0;
+        if (slow) {
+            applySuppressor();
+            try { LoginPage.suppressGuide(activity); } catch (Throwable ignored) {}
+            if (kind == TvActivities.Kind.MAIN) followCheck(pager);
+        }
+        syncState(pager, slow, true);
     }
-    private void interactionChanged() {
-        ui.removeCallbacks(hideBar);
-        syncInteractionBlock();
-        if(!menuOpen()&&navigation.isActive()&&!confirmingExit())ui.postDelayed(hideBar,4500);
-        if(!menuOpen()&&hud!=null)hud.setVisibility(View.GONE);
+
+    /** Coalesced global-layout work: suppressor, HUD and the source window, at most every 60 ms. */
+    private void layoutPass() {
+        if (closed || suspended || !attached) return;
+        long now = SystemClock.uptimeMillis();
+        if (now - lastLayoutPass < LAYOUT_THROTTLE_MS) {
+            if (!layoutPassPosted) { layoutPassPosted = true; ui.postDelayed(layoutPassRunnable, LAYOUT_THROTTLE_MS); }
+            return;
+        }
+        lastLayoutPass = now;
+        pagerCache = null; pagerAt = 0;
+        try {
+            applySuppressor();
+            syncState(feedPager(), true, false);
+        } catch (Throwable error) { Log.w(TAG, "v5 layout pass failed", error); }
     }
-    /** Focus/modal recovery must not depend on another key or restart navigation's idle deadline. */
-    private void syncInteractionBlock(){
-        boolean active=menuOpen()||navigation.isActive()||readingComments()||commentReturning||confirmingExit()
-            ||(followContent!=null&&followContent.isActive())||ModalNavigation.hasContent(activity)
-            ||HistoryContent.isShowing(activity)||blocked();
-        if(active!=interactionBlocked){interactionBlocked=active;AutoAdvance.setInteractionBlocked(active);}
+    private final Runnable layoutPassRunnable = () -> { layoutPassPosted = false; layoutPass(); };
+
+    private void applySuppressor() {
+        if (suppressor == null) return;
+        try { suppressor.apply(activity.getWindow().getDecorView()); } catch (Throwable ignored) {}
     }
-    /** Reused native pages need their actual adjacent items restored after a navigation invalidation. */
-    private void syncSourceWindow(View pager,boolean blocked){
-        boolean visible=!blocked&&pager!=null&&!menuOpen()&&!navigation.isActive()&&!readingComments();
-        QualityPolicy.setSourceUpgradeVisible(visible);
-        if(visible)MediaSourceResolver.prepareVisibleWindow(pager);
+
+    /** Layer-dependent state: auto-advance block, source window, viewport, cover pause, HUD, backdrop. */
+    private void syncState(View pager, boolean prepareWindow) { syncState(pager, prepareWindow, false); }
+
+    private void syncState(View pager, boolean prepareWindow, boolean periodic) {
+        if (closed || suspended || overlay == null) return;
+        long now = SystemClock.uptimeMillis();
+        boolean focus = windowFocus();
+        // The native consent overlay owns input (handle()); it also owns the media window and the
+        // screen: no auto-advance or source work, no backdrop/HUD/auto-opened list drawn above it.
+        consent = consentOverlay();
+        boolean blocking = !focus || consent || ModalNavigation.hasBlockingWindow(activity);
+        boolean any = !stack.isEmpty(), covered = false, shrink = false;
+        for (TvUi.Layer layer : stack) {
+            try { if (layer.coversPlayback()) covered = true; else if (layer.shrinksVideo()) shrink = true; } catch (Throwable ignored) {}
+        }
+        if (active == this) {
+            boolean block = any || blocking;
+            interactionBlocked = block;
+            AutoAdvance.setInteractionBlocked(block);
+            boolean visible = !block && pager != null;
+            QualityPolicy.setSourceUpgradeVisible(visible);
+            if (visible && prepareWindow) { try { MediaSourceResolver.prepareVisibleWindow(pager); } catch (Throwable ignored) {} }
+        }
+        // Right panel: video shrinks to the left of the 600px sheet (+40px gap).
+        if (shrink && !covered && pager != null) {
+            View root = root();
+            View target = shrinkTarget(pager);
+            if (root != null && target != null) viewport.show(target, root.getWidth(), root.getHeight(), px(TvStyle.RIGHT_PANEL_W + TvStyle.FLOAT_GAP), true);
+        } else viewport.hide(true);
+        syncCoverPause(covered, pager, focus, now);
+        if (kind == TvActivities.Kind.MAIN) syncMain(pager, focus, now, periodic);
+        else if (backdrop != null) backdrop.setVisibility(cover != null ? View.VISIBLE : View.GONE);
+        if (hud != null) syncHud(pager, covered || consent, shrink, focus);
     }
-    /** A seek/progress hint never makes the action row own remote focus. */
-    private void reveal() {
-        if(toolbar==null||menuOpen()||navigation.isActive()||readingComments()||blocked()||findPager(root())==null)return;
-        toolbar.showProgress();
-        ui.removeCallbacks(hideBar);ui.postDelayed(hideBar,2500);
-        if(!clean)restoreVideoInfo();
+
+    private void syncCoverPause(boolean covered, View pager, boolean focus, long now) {
+        if (covered && pager != null) {
+            if (!coverPaused) {
+                coverPaused = true; resumeOnUncover = false; coverPos = -1;
+                if (!paused() && toggle()) { resumeOnUncover = true; lastCoverToggle = now; }
+                return;
+            }
+            // The native player may restart by itself when this Activity resumes behind the page.
+            if (!focus) { coverPos = -1; return; }
+            QualityPolicy.PlaybackSnapshot s;
+            try { s = QualityPolicy.playbackSnapshot(); } catch (Throwable unavailable) { s = null; }
+            if (s == null || !s.available) { coverPos = -1; return; }
+            if (coverPos >= 0 && s.positionMs > coverPos + 400 && now - lastCoverToggle > 2000 && !paused()) {
+                if (toggle()) { resumeOnUncover = true; lastCoverToggle = now; Log.i(TAG, "paused playback behind a full page"); }
+            }
+            coverPos = s.positionMs;
+        } else if (coverPaused && !covered) {
+            coverPaused = false; coverPos = -1;
+            if (resumeOnUncover && pager != null && paused()) toggle();
+            resumeOnUncover = false;
+        }
     }
-    private void updateHud() {
-        if(hud==null)return;
-        String info=menuHasVideo?QualityPolicy.technicalInfo():"—  ·  — fps  ·  — Mbps";
-        String fallback=menuHasVideo?QualityPolicy.fallbackReason():"";
-        if(menuHasVideo&&!InlineDualPlayer.owns(activity)&&InlineDualPlayer.isEnabled(activity))fallback=(fallback.isEmpty()?"":fallback+"\n")+"未接管双播放器："+InlineDualPlayer.reason();
-        hud.update(fallback.isEmpty()?info:info+"\n"+fallback);
-        hud.setVisibility(menuOpen()?View.VISIBLE:View.GONE);
+
+    /** CarPlayMainActivity: opaque backdrop over native grid pages and the automatic channel list. */
+    private void syncMain(View pager, boolean focus, long now, boolean periodic) {
+        ChannelDirectory directory = channelList == null ? null : channelList.directory();
+        boolean context = false;
+        try { context = directory != null && directory.feedContext(); } catch (Throwable ignored) {}
+        if (pager != null || !context) feedMissingSince = 0;
+        else if (feedMissingSince == 0) feedMissingSince = now;
+        boolean missing = pager == null && context && feedMissingSince != 0 && now - feedMissingSince > FEED_MISSING_MS;
+        boolean nowNonFeed = pager == null && (!context || missing);
+        if (nowNonFeed && !nonFeed) nonFeedSince = now;
+        nonFeed = nowNonFeed;
+        if (backdrop != null) backdrop.setVisibility(nonFeed && !consent ? View.VISIBLE : View.GONE);
+        // Only from the tick, and not right after a layer closed: a channel selection starts in the
+        // same call that closes the list and must be seen as pending first.
+        if (!periodic || !nonFeed || consent || !stack.isEmpty() || !focus || channelList == null) return;
+        if (now - stackChangedAt < NON_FEED_GRACE_MS) return;
+        boolean pending = false;
+        try { pending = (directory != null && directory.pending()) || LiveEntry.pending(); } catch (Throwable ignored) {}
+        if (pending || now - nonFeedSince < NON_FEED_GRACE_MS) return;
+        if (missing) hint(ChannelDirectory.EMPTY_HINT);
+        open(channelList);
     }
-    private View findPager(View view) {
-        for(Class<?> type=activity.getClass();type!=null;type=type.getSuperclass())
-            if("com.bytedance.android.live.base.LivePlayerActivity".equals(type.getName()))return null;
-        if (NativeActions.isMainActivity(activity) && !NativeActions.isHomeForeground(activity)) return null;
+
+    private void syncHud(View pager, boolean covered, boolean shrink, boolean focus) {
+        boolean feed = pager != null && !(kind == TvActivities.Kind.MAIN && nonFeed);
+        int special = LegacyChromeSuppressor.PAGE_VIDEO;
+        if (feed) { try { special = LegacyChromeSuppressor.currentSpecialKind(pager); } catch (Throwable ignored) {} }
+        boolean contentless = LegacyChromeSuppressor.isContentless(special);
+        try {
+            hud.setVisible(!covered);
+            hud.setClean(VideoPanel.isClean(activity) || shrink || contentless);
+            hud.setExpanded(shrink);
+            hud.refresh(covered || !feed ? null : pager);
+        } catch (Throwable error) { Log.w(TAG, "HUD refresh failed", error); }
+        if (specialView != null) {
+            String text = feed && !covered && !shrink ? LegacyChromeSuppressor.specialText(special) : null;
+            if (text == null) specialView.setVisibility(View.GONE);
+            else {
+                if (!text.contentEquals(specialView.getText())) specialView.setText(text);
+                FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) specialView.getLayoutParams();
+                int gravity = contentless ? Gravity.CENTER : Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+                int bottom = contentless ? 0 : px(190);
+                if (lp.gravity != gravity || lp.bottomMargin != bottom) { lp.gravity = gravity; lp.bottomMargin = bottom; specialView.setLayoutParams(lp); }
+                specialView.setVisibility(View.VISIBLE);
+            }
+        }
+        boolean paused = feed && paused();
+        if (feed && !covered && paused && !lastPaused) { try { hud.showProgress(true); hud.showLongPressHint(); } catch (Throwable ignored) {} }
+        lastPaused = paused;
+        if (!keyHintShown && feed && !covered && stack.isEmpty() && focus && active == this && special == LegacyChromeSuppressor.PAGE_VIDEO) {
+            try { if (hud.currentAweme(pager) != null) { keyHintShown = true; hud.showKeyHint(); } } catch (Throwable ignored) {}
+        }
+    }
+
+    // =====================================================================================
+    // 关注: avatar strip and 只看某人 data
+    // =====================================================================================
+
+    private void followCheck(View pager) {
+        boolean follow = false;
+        try { follow = pager != null && channelList != null && channelList.directory().followCurrent(); } catch (Throwable ignored) {}
+        if (follow == inFollow) return;
+        inFollow = follow;
+        if (videoPanel != null) videoPanel.setFollowChannel(follow);
+        if (!follow) { if (hud != null) hud.showFollowStrip(null); return; }
+        followEnteredAt = SystemClock.uptimeMillis();
+        showFollowStrip();
+        if (!NativeLists.loggedIn()) return;
+        if (followingSource == null || followingSource.released()) {
+            followingSource = NativeLists.following(new NativeLists.Callback() {
+                @Override public void onLoaded(List<?> items, boolean hasMore) { followingLoaded(items); }
+                @Override public void onError(String message) { Log.i(TAG, "following list unavailable: " + message); }
+            });
+        } else if (SystemClock.uptimeMillis() - followingLoadedAt > 120000 && !followingSource.isLoading()) followingSource.refresh();
+    }
+
+    private void followingLoaded(List<?> items) {
+        if (closed) return;
+        ArrayList<VideoPanel.Person> panel = new ArrayList<>();
+        ArrayList<FullscreenHud.StripPerson> strip = new ArrayList<>();
+        for (Object o : items) {
+            if (!(o instanceof NativeLists.Person)) continue;
+            NativeLists.Person p = (NativeLists.Person) o;
+            boolean live = false;
+            try { live = FullscreenHud.authorLive(p.user); } catch (Throwable ignored) {}
+            Object avatar = null;
+            try { avatar = VideoActions.avatarOf(p.user); } catch (Throwable ignored) {}
+            panel.add(new VideoPanel.Person(p.nickname, avatar, p.uid, p.secUid, live, p.awemeCount));
+            try { strip.add(FullscreenHud.StripPerson.fromUser(p.user)); } catch (Throwable ignored) {}
+        }
+        followPeople = Collections.unmodifiableList(panel);
+        followStrip = Collections.unmodifiableList(strip);
+        followingLoadedAt = SystemClock.uptimeMillis();
+        if (videoPanel != null) videoPanel.setFollowPeople(followPeople);
+        if (inFollow && SystemClock.uptimeMillis() - followEnteredAt < 3000) showFollowStrip();
+    }
+
+    /** Native live skylight rooms first (red ring), then the native following list. Display only. */
+    private void showFollowStrip() {
+        if (hud == null || !stack.isEmpty()) return;
+        ArrayList<FullscreenHud.StripPerson> people = new ArrayList<>();
+        HashSet<String> names = new HashSet<>();
+        try {
+            for (FollowActions.Item room : FollowActions.items(activity)) { if (names.add(room.title)) people.add(new FullscreenHud.StripPerson(room.title, null, true)); }
+        } catch (Throwable ignored) {}
+        for (FullscreenHud.StripPerson p : followStrip) if (p != null && names.add(p.name)) people.add(p);
+        if (!people.isEmpty()) hud.showFollowStrip(people);
+    }
+
+    // =====================================================================================
+    // TvUi.Host
+    // =====================================================================================
+
+    @Override public Activity activity() { return activity; }
+    @Override public FrameLayout overlay() { return overlay; }
+    @Override public FrameLayout root() { try { return activity.findViewById(android.R.id.content); } catch (Throwable unavailable) { return null; } }
+    @Override public Handler ui() { return ui; }
+
+    @Override public View feedPager() {
+        if (!feedKind() || closed) return null;
+        long now = SystemClock.uptimeMillis();
+        if (pagerAt != 0 && now - pagerAt < PAGER_CACHE_MS && (pagerCache == null || pagerCache.isAttachedToWindow())) return pagerCache;
         View[] best = new View[1]; long[] area = {0};
-        findVisiblePager(view, best, area); return best[0];
+        try { findPager(root(), best, area, new Rect()); } catch (Throwable ignored) {}
+        pagerCache = best[0]; pagerAt = now;
+        return best[0];
     }
-    private void findVisiblePager(View view, View[] best, long[] bestArea) {
+
+    /** Largest visible ViewPager2 driven by the native short-video adapter (field b == pager). */
+    private void findPager(View view, View[] best, long[] area, Rect rect) {
         if (view == null || view == overlay || view.getVisibility() != View.VISIBLE || view.getAlpha() == 0f) return;
-        if (view.getClass().getName().equals("androidx.viewpager2.widget.ViewPager2")) {
-            Rect visible = new Rect();
-            if (view.getGlobalVisibleRect(visible)) {
-                long area = (long) visible.width() * visible.height();
-                if (area > bestArea[0]) { best[0] = view; bestArea[0] = area; }
+        if (VIEW_PAGER2.equals(view.getClass().getName())) {
+            if (isFeedPager(view) && view.getGlobalVisibleRect(rect)) {
+                long a = (long) rect.width() * rect.height();
+                if (a > area[0]) { area[0] = a; best[0] = view; }
             }
             return;
         }
-        if (view instanceof ViewGroup) {
-            ViewGroup group = (ViewGroup) view;
-            for (int i = 0; i < group.getChildCount(); i++) findVisiblePager(group.getChildAt(i), best, bestArea);
-        }
+        if (view instanceof ViewGroup) { ViewGroup g = (ViewGroup) view; for (int i = 0; i < g.getChildCount(); i++) findPager(g.getChildAt(i), best, area, rect); }
     }
-    private boolean handle(KeyEvent event) {
-        int key = event.getKeyCode();
-        if(event.getAction()==KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0){
-            boolean returning=commentReturning||exitReturning;
-            if(commentReturning)cancelCommentReturn();
-            if(exitReturning){exitReturning=false;ui.removeCallbacks(restoreAfterExit);}
-            if(returning)syncInteractionBlock();
-        }
-        if(enteringContentRight&&key==KeyEvent.KEYCODE_DPAD_RIGHT){
-            if(event.getAction()==KeyEvent.ACTION_UP&&event.getDownTime()==enteringRightDownTime){enteringContentRight=false;navigation.key(event);return true;}
-            if(event.getAction()==KeyEvent.ACTION_DOWN){
-                if(event.getDownTime()==enteringRightDownTime||event.getRepeatCount()>0)return true;
-                enteringContentRight=false; // The opening UP may be lost at the native focus/window boundary.
-            }
-        }
-        if(key==KeyEvent.KEYCODE_DPAD_RIGHT&&event.getAction()==KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0)lastRightDownTime=event.getDownTime();
-        if(event.getAction()==KeyEvent.ACTION_UP&&consumed.remove(key))return true;
-        if(exitConfirmation!=null&&exitConfirmation.key(event))return true;
-        if(commentDrawer!=null&&commentDrawer.key(event))return true;
-        if(PrivacyControls.hasOverlay(root())){suspendControls();return PrivacyControls.keyOverlay(root(),event);}
-        if(!activity.getWindow().getDecorView().hasWindowFocus()||ModalNavigation.hasBlockingWindow(activity))return false;
-        if(NativeAccount.isLoginActivity(activity)){
-            if(key==KeyEvent.KEYCODE_BACK&&event.getAction()==KeyEvent.ACTION_DOWN){
-                if(event.getRepeatCount()!=0)return true;
-                if(NativeAccount.cancelLogin(activity)){consumed.add(key);return true;}
-                return false;
-            }
-            return ModalNavigation.key(activity,event);
-        }
-        if(authorContent!=null&&authorContent.key(event))return true;
-        if(followContent!=null&&followContent.key(event)){interactionChanged();return true;}
-        if(historyContent!=null&&historyContent.key(event)){interactionChanged();return true;}
-        // Let navigation consume paired UPs even if its DOWN closed it.
-        if(event.getAction()==KeyEvent.ACTION_UP){if(navigation.key(event)||ModalNavigation.contentKey(activity,event))return true;return ModalNavigation.key(activity,event);}
-        boolean arrow=key>=KeyEvent.KEYCODE_DPAD_UP&&key<=KeyEvent.KEYCODE_DPAD_RIGHT;
-        boolean center=key==KeyEvent.KEYCODE_DPAD_CENTER||key==KeyEvent.KEYCODE_ENTER;
-        boolean menu=key==KeyEvent.KEYCODE_MENU||key==KeyEvent.KEYCODE_TV_CONTENTS_MENU||key==KeyEvent.KEYCODE_TV_MEDIA_CONTEXT_MENU;
-        if(event.getAction()!=KeyEvent.ACTION_DOWN)return false;
-        if(menu){
-            if(!menuOpen()&&findPager(root())==null)return false; // The current native page owns non-video/live menus.
-            consumed.add(key);
-            if(event.getRepeatCount()==0){if(menuOpen())closeBottom();else openBottom();}
-            return true;
-        }
-        if(menuOpen()&&(arrow||center||key==KeyEvent.KEYCODE_BACK||key==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)){
-            consumed.add(key);
-            if(event.getRepeatCount()==0){if(key==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)tapVideo(findPager(root()));else toolbar.key(key);}
-            return true;
-        }
-        if(navigation.key(event)){if(event.getRepeatCount()==0)interactionChanged();return true;}
-        View pager=findPager(root());
-        View actualFocus=root()==null?null:root().findFocus();
-        boolean editing=actualFocus instanceof EditText||actualFocus!=null&&actualFocus.onCheckIsTextEditor();
-        if(key==KeyEvent.KEYCODE_BACK&&!editing&&(pager!=null||NativeActions.isMainActivity(activity))){
-            consumed.add(key);
-            if(event.getRepeatCount()==0){
-                if(pointer)setPointer(false);
-                closeContent();
-                if(chrome!=null&&!navigation.sections().isEmpty()){navigation.enterNavigation();}
-                else activity.finish();
-            }
-            return true;
-        }
-        if(ModalNavigation.hasContent(activity)&&ModalNavigation.contentKey(activity,event))return true;
-        if(pointer&&(arrow||center)){
-            consumed.add(key);
-            if(arrow){
-                int step=px(event.getRepeatCount()>8?44:19),width=Math.max(1,root().getWidth()),height=Math.max(1,root().getHeight());
-                if(key==21)cx-=step/(float)width;if(key==22)cx+=step/(float)width;
-                if(key==19)cy-=step/(float)height;if(key==20)cy+=step/(float)height;
-                cx=Math.max(.01f,Math.min(.99f,cx));cy=Math.max(.01f,Math.min(.99f,cy));positionCursor();
-            }else if(event.getRepeatCount()==0)tap(root(),cx*root().getWidth(),cy*root().getHeight());
-            return true;
-        }
-        if(pager==null||editing)return ModalNavigation.key(activity,event);
-        if(!arrow&&!center&&key!=KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)return false;
-        consumed.add(key);
-        if(key==KeyEvent.KEYCODE_DPAD_LEFT||key==KeyEvent.KEYCODE_DPAD_RIGHT){
-            long now=SystemClock.uptimeMillis();
-            if(event.getRepeatCount()==0||now-lastSeekAt>=180){lastSeekAt=now;seek(key==KeyEvent.KEYCODE_DPAD_RIGHT?10000:-10000);reveal();}
-            return true;
-        }
-        if(event.getRepeatCount()!=0)return true;
-        if(key==KeyEvent.KEYCODE_DPAD_UP||key==KeyEvent.KEYCODE_DPAD_DOWN)move(pager,key==KeyEvent.KEYCODE_DPAD_DOWN?1:-1,event.getEventTime());
-        else tapVideo(pager);
-        reveal();return true;
-    }
-    private void move(View pager, int delta,long eventTime) {
-        if (pager == null) return;
-        if(readingComments()){commentReturnFocus=0;commentDrawer.close();}
+
+    private static boolean isFeedPager(View pager) {
         try {
-            int now = (Integer) pager.getClass().getMethod("getCurrentItem").invoke(pager);
-            Object adapter = pager.getClass().getMethod("getAdapter").invoke(pager); if (adapter == null) return;
-            int count = (Integer) adapter.getClass().getMethod("getItemCount").invoke(adapter), next = now + delta;
-            if (next < 0 || next >= count) { message(next < 0 ? "已经是第一条" : "正在等待下一批推荐"); return; }
-            long sequence=++switchSequence,started=SystemClock.uptimeMillis();
-            Log.i("CarplayTV","remoteSwitch=begin seq="+sequence+" from="+now+" to="+next+" eventAgeMs="+Math.max(0,started-eventTime));
-            // Dual playback keeps the native slide: both videos follow their pages, handoff on settle.
-            if (!TransitionPolicy.movePager(pager, next)) throw new IllegalStateException("native pager unavailable");
-            // The native bind and parent-layout listeners fit the new surface at its actual size.
-            // A delayed whole-pool refit here would run only for manual switches during first-frame handoff.
-            Log.i("CarplayTV", "page=" + next + " total=" + count + " animated=true");
-            Log.i("CarplayTV","remoteSwitch=dispatched seq="+sequence+" pagerCallMs="+Math.max(0,SystemClock.uptimeMillis()-started));
-            syncSourceWindow(pager,blocked());
-        } catch (ReflectiveOperationException | IllegalStateException error) { message("这个页面暂时不能切换视频"); Log.w("CarplayTV", "pager unavailable"); }
+            Object adapter = pager.getClass().getMethod("getAdapter").invoke(pager);
+            if (adapter == null) return false;
+            Class<?> type = Class.forName(FEED_ADAPTER);
+            return type.isInstance(adapter) && type.getField("b").get(adapter) == pager;
+        } catch (Throwable unavailable) { return false; }
     }
-    private void tapVideo(View pager) {
-        if (pager == null || QualityPolicy.togglePlayback()) return;
-        View target = visibleId(root(), 0x7f0a0dc6); if (target == null) target = pager;
-        tap(target, target.getWidth() * .48f, target.getHeight() * .43f);
+
+    @Override public int tint() {
+        long now = SystemClock.uptimeMillis();
+        if (now - tintAt < TINT_CACHE_MS) return tintValue;
+        tintAt = now;
+        int value = TvStyle.DEFAULT_TINT;
+        try { value = InlineDualPlayer.frameTint(activity); } catch (Throwable ignored) {}
+        if (value != TvStyle.DEFAULT_TINT) { tintItem = null; tintValue = value; return value; }
+        View pager = feedPager();
+        View item = pager == null ? null : itemView(pager);
+        // One sample per item: a sheet tint that follows every frame would flicker.
+        if (item != null && item == tintItem) return tintValue;
+        value = textureTint(item);
+        tintItem = value == TvStyle.DEFAULT_TINT ? null : item;
+        tintValue = value;
+        return value;
     }
-    private void tap(View target, float x, float y) {
-        if (target == null) return;
-        long time = SystemClock.uptimeMillis();
-        MotionEvent down = MotionEvent.obtain(time, time, 0, x, y, 0), up = MotionEvent.obtain(time, time + 40, 1, x, y, 0);
-        target.dispatchTouchEvent(down); target.dispatchTouchEvent(up); down.recycle(); up.recycle();
-    }
-    private void seek(int delta) { if (!QualityPolicy.seekBy(delta)) message("这条视频暂不支持快进"); }
-    /** Legacy click callback now opens the unified surface, never a Dialog drawer. */
-    private void settings(){openBottom();}
-    private void openBottom(){
-        if(toolbar==null||blocked()||findPager(root())==null)return;
-        cancelCommentReturn();closeContent();
-        navigation.exit();
-        if(chrome!=null)chrome.hideImmediately();
-        menuHasVideo=findPager(root())!=null;menuTarget=menuStatus=SocialActions.read(menuHasVideo?root():null);
-        commentTarget=commentStatus=CommentActions.read(menuHasVideo?root():null);
-        QualityPolicy.setSourceUpgradeVisible(false);
-        toolbar.focusControls();interactionChanged();updateHud();
-    }
-    private void closeBottom(){
-        if(toolbar!=null)toolbar.exitFocus();
-        if(hud!=null)hud.setVisibility(View.GONE);
-        menuTarget=menuStatus=null;commentTarget=commentStatus=null;interactionChanged();
-        // Do not reveal progress or navigation: dismissal is exactly one state transition.
-    }
-    private void refreshContent(){
-        if(authorContent!=null)authorContent.refresh();
-        if(historyContent!=null)historyContent.refreshIfChanged();
-        if(profileContentLayout!=null)profileContentLayout.refresh();
-        if(commentDrawer!=null)commentDrawer.refresh();
-        if(followContent!=null)followContent.refresh();
-        if(remoteContent!=null&&remoteContent!=NativeActions.currentContentRoot(activity)){ModalNavigation.leaveContent(activity);remoteContent=null;}
-        if(!HistoryContent.isSelected(activity))ProfileActions.ensureDefault(activity);
-    }
-    private void closeContent(){
-        if(followContent!=null)followContent.exit();
-        if(commentDrawer!=null&&!readingComments())commentDrawer.finishViewport();
-        if(historyContent!=null)historyContent.blur();
-        ModalNavigation.leaveContent(activity);remoteContent=null;
-    }
-    /** One explicit secondary RIGHT only enters content; it cannot also click or change a video. */
-    private void enterContent(){
-        enteringContentRight=true;enteringRightDownTime=lastRightDownTime;
-        closeContent();if(chrome!=null)chrome.hideImmediately();
-        if(historyContent!=null&&HistoryContent.isShowing(activity))historyContent.focus();
-        else if(followContent!=null&&followContent.enter()){}
-        else if(findPager(root())==null){
-            View target=NativeActions.currentContentRoot(activity);
-            if(target!=null&&ModalNavigation.enterContent(activity,target))remoteContent=target;
+
+    /** 16×9 readback of the item's native TextureView (dh4); default tint when unavailable. */
+    private static int textureTint(View item) {
+        if (item == null) return TvStyle.DEFAULT_TINT;
+        Bitmap bitmap = null;
+        try {
+            View texture = item.findViewById(TEXTURE_ID);
+            if (!(texture instanceof TextureView) || !((TextureView) texture).isAvailable()) return TvStyle.DEFAULT_TINT;
+            bitmap = ((TextureView) texture).getBitmap(16, 9);
+            return bitmap == null ? TvStyle.DEFAULT_TINT : TvStyle.tintFrom(bitmap);
+        } catch (Throwable unavailable) {
+            return TvStyle.DEFAULT_TINT;
+        } finally {
+            if (bitmap != null) { try { bitmap.recycle(); } catch (Throwable ignored) {} }
         }
-        interactionChanged();
     }
-    private void openAuthor(){
-        if(!menuOpen()||menuTarget==null||findPager(root())==null)return;
-        SocialActions.Result result=SocialActions.openAuthor(root(),menuTarget);
-        if(result==SocialActions.Result.DISPATCHED)closeBottom();
-        else message(result==SocialActions.Result.ITEM_CHANGED?"视频已切换，请重新打开菜单":"暂时无法打开作者作品");
+
+    private static View itemView(View pager) {
+        Object holder = FullscreenHud.currentHolder(pager);
+        if (holder == null) return null;
+        try { Object item = holder.getClass().getField("itemView").get(holder); return item instanceof View ? (View) item : null; }
+        catch (Throwable unavailable) { return null; }
     }
-    private void openAccount(){
-        if(blocked())return;closeContent();navigation.exit();if(chrome!=null)chrome.hideImmediately();
-        if(!NativeAccount.open(activity))message("暂时无法打开账号入口，请稍后再试");
-        else if(NativeAccount.read(activity).loggedIn)navigation.enterNavigation();
-        interactionChanged();
+
+    @Override public void hint(String text) {
+        if (Looper.myLooper() != Looper.getMainLooper()) { ui.post(() -> hint(text)); return; }
+        if (text == null || text.trim().isEmpty()) return;
+        Log.i(TAG, "hint: " + text.trim());
+        if (hintView == null || closed) return;
+        hintView.setText(text.trim());
+        hintView.bringToFront();
+        ui.removeCallbacks(hideHint);
+        hintView.animate().cancel();
+        if (hintView.getVisibility() != View.VISIBLE || hintView.getAlpha() < 1f) {
+            hintView.setVisibility(View.VISIBLE);
+            if (TvStyle.animationsEnabled()) {
+                hintView.setAlpha(0f); hintView.setTranslationY(-px(12));
+                hintView.animate().alpha(1f).translationY(0f).setDuration(TvStyle.IN_MS).setInterpolator(TvStyle.EASE).start();
+            } else { hintView.setAlpha(1f); hintView.setTranslationY(0f); }
+        }
+        ui.postDelayed(hideHint, HINT_MS);
     }
-    private void showExitConfirmation(){
-        if(exitConfirmation==null||confirmingExit()||blocked())return;
-        if(menuOpen())closeBottom();
-        exitReturnLevel=navigation.level();exitReturnLabel=navigation.focusedLabel();exitReturning=false;ui.removeCallbacks(restoreAfterExit);
-        exitConfirmation.show();interactionChanged();
+
+    private final Runnable hideHint = () -> {
+        if (hintView == null) return;
+        hintView.animate().cancel();
+        if (!TvStyle.animationsEnabled()) { hideHintNow(); return; }
+        hintView.animate().alpha(0f).translationY(-px(8)).setDuration(TvStyle.OUT_MS).setInterpolator(TvStyle.EASE).withEndAction(this::hideHintNow).start();
+    };
+
+    private void hideHintNow() {
+        ui.removeCallbacks(hideHint);
+        if (hintView == null) return;
+        hintView.animate().cancel();
+        hintView.setVisibility(View.GONE); hintView.setAlpha(1f); hintView.setTranslationY(0f);
     }
-    private final Runnable restoreAfterExit=new Runnable(){public void run(){
-        if(!exitReturning)return;
-        if(closed||activity.isFinishing()){exitReturning=false;return;}
-        if(blocked()){if(SystemClock.uptimeMillis()<exitReturnUntil)ui.postDelayed(this,50);return;}
-        exitReturning=false;
-        if(exitReturnLevel!=0)navigation.restoreFocus(exitReturnLevel,exitReturnLabel);
-        if(chrome!=null){chrome.state(fullscreen,false);chrome.refresh();}
-        interactionChanged();
-    }};
-    private void openComments(){
-        if(commentDrawer==null||commentTarget==null||!menuOpen()||findPager(root())==null)return;
-        CommentActions.State now=CommentActions.read(root());
-        if(!commentTarget.key.equals(now.key)){message("视频已切换，请重新打开操作菜单");return;}
-        closeContent();navigation.exit();if(chrome!=null)chrome.hideImmediately();
-        commentReturnFocus=toolbar.rememberFocus();commentReturnKey=commentTarget.key;
-        toolbar.dismissImmediately();if(hud!=null)hud.setVisibility(View.GONE);
-        if(!commentDrawer.open(root(),commentTarget)){commentsClosed();message("暂时无法打开这条视频的评论");}
-        interactionChanged();
+
+    @Override public void open(TvUi.Layer layer) {
+        if (layer == null || closed || overlay == null) return;
+        if (stack.contains(layer)) {
+            while (!stack.isEmpty() && top() != layer) close(top());
+            return;
+        }
+        cancelLongPress();
+        View view;
+        try { view = layer.view(); } catch (Throwable error) { Log.w(TAG, "layer view failed", error); hint("暂时无法打开"); return; }
+        if (view == null) return;
+        if (view.getParent() != overlay) {
+            if (view.getParent() instanceof ViewGroup) ((ViewGroup) view.getParent()).removeView(view);
+            overlay.addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        view.animate().cancel();
+        view.setAlpha(1f);
+        view.setVisibility(View.VISIBLE);
+        view.bringToFront();
+        if (hintView != null) hintView.bringToFront();
+        stack.add(layer);
+        stackChangedAt = SystemClock.uptimeMillis();
+        if (layer.shrinksVideo() || layer.coversPlayback()) { if (hud != null) hud.showFollowStrip(null); }
+        try { layer.onOpen(); } catch (Throwable error) { Log.w(TAG, "layer open failed " + layer.getClass().getSimpleName(), error); }
+        syncState(feedPager(), false);
     }
-    private void cancelCommentReturn(){commentRestoreGeneration++;commentReturning=false;}
-    private void commentsClosed(){
-        final int focus=commentReturnFocus;final String key=commentReturnKey;commentReturnFocus=0;commentReturnKey="";
-        final int generation=++commentRestoreGeneration;
-        commentReturning=!closed&&focus!=0;
-        if(!commentReturning){if(!closed)interactionChanged();return;}
-        final long deadline=SystemClock.uptimeMillis()+1500;
-        // Window focus can return later than the visual close. New explicit input owns the next state.
-        ui.postDelayed(new Runnable(){public void run(){
-            if(closed||generation!=commentRestoreGeneration)return;
-            if(navigation.isActive()||menuOpen()||readingComments()||findPager(root())==null){done();return;}
-            if(blocked()){if(SystemClock.uptimeMillis()<deadline)ui.postDelayed(this,50);else done();return;}
-            CommentActions.State now=CommentActions.read(root());
-            if(key.equals(now.key)){menuHasVideo=true;commentTarget=commentStatus=now;menuTarget=menuStatus=SocialActions.read(root());toolbar.restoreFocus(focus);updateHud();}
-            done();
-        }private void done(){if(generation==commentRestoreGeneration){commentReturning=false;interactionChanged();}}},200);
-        interactionChanged();
+
+    @Override public void close(TvUi.Layer layer) {
+        if (layer == null || !stack.remove(layer)) return;
+        stackChangedAt = SystemClock.uptimeMillis();
+        try { layer.onClose(); } catch (Throwable error) { Log.w(TAG, "layer close failed " + layer.getClass().getSimpleName(), error); }
+        final View view = safeView(layer);
+        if (view != null) {
+            final boolean drop = transientLayers.contains(layer);
+            Runnable hide = () -> {
+                if (stack.contains(layer)) return;
+                view.animate().cancel();
+                view.setVisibility(View.GONE);
+                view.setAlpha(1f);
+                if (drop) { transientLayers.remove(layer); if (view.getParent() == overlay) overlay.removeView(view); }
+            };
+            if (TvStyle.animationsEnabled() && view.getVisibility() == View.VISIBLE && view.getParent() != null) {
+                view.animate().alpha(0f).setDuration(TvStyle.OUT_MS).setInterpolator(TvStyle.EASE).withEndAction(hide).start();
+            } else hide.run();
+        }
+        if (layer == cover) {
+            cover = null;
+            if (!activity.isFinishing()) activity.finish();
+            return;
+        }
+        // Back to fullscreen: the visible source window is prepared again at once.
+        syncState(feedPager(), stack.isEmpty());
     }
-    private void dispatchSocial(boolean like, SocialActions.State expected) {
-        ui.post(() -> {
-            if (closed || activity.isFinishing() || findPager(root()) == null) return;
-            if(expected==null)return;
-            SocialActions.Result result = like ? SocialActions.toggleLike(root(), expected) : SocialActions.toggleFavorite(root(), expected);
-            if (result == SocialActions.Result.ITEM_CHANGED) message("视频已切换，请重新打开操作菜单");
-            else if (result != SocialActions.Result.DISPATCHED) message("这条视频暂时无法操作，请稍后重试");
-            if(menuOpen()){menuStatus=SocialActions.read(root());toolbar.update();}
+
+    @Override public boolean isOpen(TvUi.Layer layer) { return layer != null && stack.contains(layer); }
+
+    @Override public void openVideoPanel() {
+        if (videoPanel == null) { hint("这里没有可以操作的视频"); return; }
+        if (feedPager() == null || (kind == TvActivities.Kind.MAIN && nonFeed)) { hint("这里没有可以操作的视频"); return; }
+        open(videoPanel);
+    }
+
+    @Override public void openChannels() {
+        if (channelList != null) open(channelList);
+    }
+
+    @Override public void openPage(String key) {
+        if (key == null) return;
+        try {
+            switch (key) {
+                case "search": open(search()); return;
+                case "profile": open(profile()); return;
+                case "settings": open(settings()); return;
+                case "login": if (!requireLogin()) hint("暂时无法打开登录"); return;
+                default: hint("暂时无法打开"); return;
+            }
+        } catch (Throwable error) { Log.w(TAG, "page " + key + " failed", error); hint("暂时无法打开"); }
+    }
+
+    @Override public boolean requireLogin() {
+        try {
+            NativeAccount.State state = NativeAccount.read(activity);
+            if (state.available && state.loggedIn) return false;
+        } catch (Throwable ignored) {}
+        if (nativeLoginGate()) return true;
+        return NativeAccount.open(activity);
+    }
+
+    /** f.b.a.a.a.h0.g.j(activityClass, callback, title, HOST_PROFILE, {method, from}) — the native gate. */
+    private boolean nativeLoginGate() {
+        try {
+            Class<?> helper = Class.forName("f.b.a.a.a.h0.g");
+            Class<?> callback = Class.forName("f.b.a.a.a.h0.g$d");
+            Class<?> scene = Class.forName("f.b.a.a.a.h0.g$f");
+            Method gate = helper.getMethod("j", Class.class, callback, String.class, scene, String[].class);
+            if (!Modifier.isStatic(gate.getModifiers())) return false;
+            Object sceneValue = scene.getField("HOST_PROFILE").get(null);
+            if (loginCallback == null || !callback.isInstance(loginCallback)) {
+                InvocationHandler handler = (proxy, method, args) -> {
+                    String name = method.getName();
+                    if ("equals".equals(name)) return args != null && args.length == 1 && proxy == args[0];
+                    if ("hashCode".equals(name)) return System.identityHashCode(proxy);
+                    if ("toString".equals(name)) return "TvLoginCallback";
+                    return null; // a(): the original caller's pending action is not replayed by us
+                };
+                loginCallback = Proxy.newProxyInstance(callback.getClassLoader(), new Class<?>[]{callback}, handler);
+            }
+            gate.invoke(null, activity.getClass(), loginCallback, "扫码登录抖音", sceneValue, new String[]{"click_login", "tv"});
+            Log.i(TAG, "native login gate requested");
+            return true;
+        } catch (Throwable unavailable) {
+            Log.w(TAG, "native login gate unavailable: " + unavailable);
+            return false;
+        }
+    }
+
+    // =====================================================================================
+    // Pages and listeners
+    // =====================================================================================
+
+    private SearchPage search() {
+        if (searchPage == null) {
+            searchPage = new SearchPage(this);
+            searchPage.setListener(this::openAuthor);
+        }
+        return searchPage;
+    }
+
+    private ProfilePage profile() {
+        if (profilePage == null) profilePage = new ProfilePage(this);
+        return profilePage;
+    }
+
+    private SettingsPage settings() {
+        if (settingsPage == null) {
+            settingsPage = new SettingsPage(this);
+            settingsPage.setListener(new SettingsPage.Listener() {
+                @Override public void onCleanChanged(boolean clean) { syncState(feedPager(), false); }
+            });
+        }
+        return settingsPage;
+    }
+
+    private void openGrid(GridPage page) {
+        if (page == null) return;
+        transientLayers.add(page);
+        open(page);
+    }
+
+    private void openAuthor(String uid, String secUid, String nickname) {
+        String id = uid == null ? "" : uid;
+        if (id.isEmpty() && (secUid == null || secUid.isEmpty())) { hint("暂时无法打开这个用户"); return; }
+        Object user = null;
+        try {
+            View pager = feedPager();
+            Object aweme = pager == null || hud == null ? null : hud.currentAweme(pager);
+            Object author = aweme == null ? null : aweme.getClass().getMethod("getAuthor").invoke(aweme);
+            Object authorUid = author == null ? null : author.getClass().getMethod("getUid").invoke(author);
+            if (!id.isEmpty() && id.equals(authorUid)) user = author;
+        } catch (Throwable ignored) {}
+        String name = nickname == null || nickname.trim().isEmpty() ? "作者作品" : nickname.trim();
+        openGrid(user != null ? GridPage.author(this, user) : GridPage.author(this, id, secUid, name));
+    }
+
+    private final VideoPanel.Listener panelListener = new VideoPanel.Listener() {
+        @Override public void onOpenAuthor(String uid, String secUid, String nickname) { openAuthor(uid, secUid, nickname); }
+        @Override public void onOpenMusic(String musicId, String name) { openGrid(GridPage.music(TvControls.this, musicId, name)); }
+        @Override public void onOpenTopic(String cid, String name) { openGrid(GridPage.topic(TvControls.this, cid, name)); }
+        @Override public void onOnlyPerson(VideoPanel.Person p) { onlyPerson(p); }
+        @Override public void onAllFeed() { allFeed(); }
+        @Override public void onCleanChanged(boolean clean) { syncState(feedPager(), false); }
+    };
+
+    private final LiveRoom.Panel.Listener livePanelListener = this::openAuthor;
+
+    /** 只看某人: a live person enters the room; otherwise the person's works play in DetailActivity. */
+    private void onlyPerson(final VideoPanel.Person p) {
+        if (p == null) return;
+        if (p.live) {
+            try {
+                for (FollowActions.Item room : FollowActions.items(activity)) {
+                    if (!room.title.equals(p.name)) continue;
+                    LiveEntry.noteEntry(LiveEntry.ORIGIN_FOLLOW, "我关注的直播");
+                    if (FollowActions.click(activity, room.key)) return;
+                }
+            } catch (Throwable ignored) {}
+        }
+        if (p.uid.isEmpty()) { hint("暂时无法打开这个人的作品"); return; }
+        final boolean replace = kind == TvActivities.Kind.FEED_DETAIL && onlyMode;
+        final String name = p.name.isEmpty() ? "抖音用户" : p.name;
+        if (onlySource != null) { try { onlySource.release(); } catch (Throwable ignored) {} }
+        final NativeLists.Source[] holder = new NativeLists.Source[1];
+        final boolean[] done = {false};
+        holder[0] = NativeLists.authorWorks(p.uid, new NativeLists.Callback() {
+            @Override public void onLoaded(List<?> items, boolean hasMore) {
+                if (done[0] || closed || holder[0] == null) return;
+                NativeLists.Card first = null;
+                for (Object o : items) if (o instanceof NativeLists.Card) { first = (NativeLists.Card) o; break; }
+                if (first == null) {
+                    if (!hasMore || !holder[0].more()) { done[0] = true; hint("@" + name + " 还没有作品"); }
+                    return;
+                }
+                done[0] = true;
+                pendingOnlyName = name; pendingOnlyAt = SystemClock.uptimeMillis();
+                boolean opened = false;
+                try { opened = holder[0].open(activity, first); } catch (Throwable ignored) {}
+                if (!opened) { pendingOnlyName = null; hint("暂时无法播放这个视频"); return; }
+                if (replace) ui.postDelayed(() -> { if (!activity.isFinishing()) activity.finish(); }, 400);
+            }
+            @Override public void onError(String message) {
+                if (done[0]) return;
+                done[0] = true;
+                hint(message == null || message.isEmpty() ? "加载失败" : message);
+            }
         });
+        onlySource = holder[0];
     }
-    private void setPointer(boolean enabled) {
-        pointer = enabled; navigation.exit();
-        activity.getSharedPreferences("tv_playback", 0).edit().putBoolean("pointer", enabled).apply();
-        if (cursor != null) cursor.setVisibility(enabled ? View.VISIBLE : View.GONE);
-        if (enabled) positionCursor();
+
+    private void allFeed() {
+        if (kind == TvActivities.Kind.FEED_DETAIL && onlyMode) { activity.finish(); return; }
+        if (hud != null) hud.setOnlyPerson(null);
     }
-    private void setClean(boolean enabled) {
-        clean = enabled; activity.getSharedPreferences("tv_playback", 0).edit().putBoolean("clean", enabled).apply();
-        if (enabled) hideVideoInfo(); else restoreVideoInfo();
+
+    // =====================================================================================
+    // Keys
+    // =====================================================================================
+
+    private boolean dispatch(KeyEvent e) {
+        if (e == lastEvent && e.getAction() == lastEventAction && e.getKeyCode() == lastEventCode && e.getRepeatCount() == lastEventRepeat
+                && e.getDownTime() == lastEventDown && e.getEventTime() == lastEventTime) return lastResult;
+        boolean result;
+        try { result = handle(e); }
+        catch (Throwable error) { Log.w(TAG, "key handling failed", error); result = false; }
+        lastEvent = e; lastEventAction = e.getAction(); lastEventCode = e.getKeyCode(); lastEventRepeat = e.getRepeatCount();
+        lastEventDown = e.getDownTime(); lastEventTime = e.getEventTime(); lastResult = result;
+        return result;
     }
-    private void positionCursor() {
-        if (cursor == null || !pointer || !activity.getWindow().getDecorView().hasWindowFocus()) { if (cursor != null) cursor.setVisibility(View.GONE); return; }
-        cursor.setVisibility(View.VISIBLE); cursor.setX(cx * root().getWidth() - cursor.getLayoutParams().width / 2f); cursor.setY(cy * root().getHeight() - cursor.getLayoutParams().height / 2f);
-    }
-    private View visibleId(View view, int id) {
-        if (view == null || view == overlay || view.getVisibility() != View.VISIBLE) return null;
-        if (view.getId() == id) return view;
-        if (view instanceof ViewGroup) { ViewGroup group = (ViewGroup) view; for (int i = 0; i < group.getChildCount(); i++) { View result = visibleId(group.getChildAt(i), id); if (result != null) return result; } }
-        return null;
-    }
-    private void guideline(float percent) {
-        View guide = activity.findViewById(0x7f0a089b);
-        try { if (guide != null) guide.getClass().getMethod("setGuidelinePercent", float.class).invoke(guide, percent); }
-        catch (ReflectiveOperationException error) { message("暂时无法调整窗口"); }
-    }
-    private void setFullscreen(boolean enabled) {
-        fullscreen = enabled; navigation.exit(); if (toolbar != null) toolbar.exitFocus(); guideline(enabled || chrome != null ? 0f : .1f);
-        PlaybackLayout.setFullscreen(enabled); if (enabled) applyFullscreen(); else restoreHidden();
-        if (chrome != null) { chrome.state(enabled, false); chrome.refresh(); }
-        barBounds(); activity.getWindow().getDecorView().setSystemUiVisibility(enabled ? 5894 : 0);
-        ui.post(PlaybackLayout::refitAll); reveal(); Log.i("CarplayTV", "fullscreen=" + enabled);
-    }
-    private void barBounds() { if (toolbar == null) return; FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) toolbar.getLayoutParams(); int left = fullscreen || chrome != null || !navigation.hasSidebar() ? 0 : px(192); if (lp.leftMargin != left) { lp.leftMargin = left; toolbar.setLayoutParams(lp); } }
-    private void applyFullscreen() { applying = true; try { if(chrome==null)hideId(root(), new int[]{0x7f0a0777, 0x7f0a02f2}); } finally { applying = false; } }
-    private void hideVideoInfo() { if (clean) hideId(root(), new int[]{0x7f0a1b47, 0x7f0a083f}); }
-    private void hideVideoMore(View view){
-        if(view==null||view==overlay)return;
-        if(view.getId()==0x7f0a1b47){hideId(view,new int[]{0x7f0a09c4});return;}
-        if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int i=0;i<group.getChildCount();i++)hideVideoMore(group.getChildAt(i));}
-    }
-    private void restoreVideoInfo() { Iterator<Map.Entry<View,Integer>> iterator = hidden.entrySet().iterator(); while (iterator.hasNext()) { Map.Entry<View,Integer> entry = iterator.next(); int id = entry.getKey().getId(); if (id == 0x7f0a1b47 || id == 0x7f0a083f) { if(entry.getKey().getVisibility()==View.GONE)entry.getKey().setVisibility(entry.getValue()); iterator.remove(); } } }
-    private void restoreHidden() { for (Map.Entry<View,Integer> entry : hidden.entrySet()) if(entry.getKey().getVisibility()==View.GONE)entry.getKey().setVisibility(entry.getValue()); hidden.clear(); }
-    private void pruneHidden(){
-        View host=root();Iterator<Map.Entry<View,Integer>> iterator=hidden.entrySet().iterator();
-        while(iterator.hasNext()){Map.Entry<View,Integer> entry=iterator.next();View view=entry.getKey(),parent=view;
-            while(parent!=null&&parent!=host)parent=parent.getParent() instanceof View?(View)parent.getParent():null;
-            if(parent==host&&host!=null)continue;
-            if(view!=null&&view.getVisibility()==View.GONE)view.setVisibility(entry.getValue());iterator.remove();
+
+    private boolean handle(KeyEvent e) {
+        if (closed || suspended || !attached) return false;
+        int code = e.getKeyCode();
+        boolean down = e.getAction() == KeyEvent.ACTION_DOWN, up = e.getAction() == KeyEvent.ACTION_UP;
+        if (up) {
+            if (okDown != 0 && isOk(code) && e.getDownTime() == okDown) return releaseOk(e);
+            Consumed c = consumed.get(code);
+            if (c != null && c.downTime == e.getDownTime()) { consumed.remove(code); return true; }
+        }
+        if (down && e.getRepeatCount() > 0) {
+            Consumed c = consumed.get(code);
+            // A held key that already acted on another layer (or the fullscreen host) never repeats into this one.
+            if (c != null && c.downTime == e.getDownTime() && c.owner != owner()) return true;
+            if (okDown != 0 && isOk(code) && e.getDownTime() == okDown) return repeatOk(e);
+        }
+        View root = root();
+        if (root != null && PrivacyControls.hasOverlay(root)) return PrivacyControls.keyOverlay(root, e);
+        if (!windowFocus() || ModalNavigation.hasBlockingWindow(activity)) return false;
+        TvUi.Layer top = top();
+        if (top != null) return layerKey(top, e, down);
+        switch (kind) {
+            case MAIN: case FEED_DETAIL: return feedKey(e, down);
+            case LIVE: return liveKey(e, down);
+            case CONTAINER: return ModalNavigation.key(activity, e);
+            default: return false;
         }
     }
-    private void hideId(View view, int[] ids) {
-        if (view == null || view == overlay) return;
-        for (int id : ids) if (view.getId() == id) { if (view.getVisibility() != View.GONE) { hidden.put(view, view.getVisibility()); view.setVisibility(View.GONE); } return; }
-        if (view instanceof ViewGroup) { ViewGroup group = (ViewGroup) view; for (int i = 0; i < group.getChildCount(); i++) hideId(group.getChildAt(i), ids); }
+
+    private Object owner() { TvUi.Layer top = top(); return top == null ? HOST_OWNER : top; }
+
+    private void consume(KeyEvent e, Object owner) {
+        if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) consumed.put(e.getKeyCode(), new Consumed(e.getDownTime(), owner));
     }
-    private void message(String value) { Toast.makeText(activity, value, Toast.LENGTH_SHORT).show(); }
-    private final class Cursor extends View {
-        final Paint paint = new Paint(3);
-        Cursor() { super(activity); setVisibility(View.GONE); setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); }
-        @Override protected void onDraw(Canvas canvas) { float radius = getWidth() / 2f; paint.setColor(0xbb000000); canvas.drawCircle(radius, radius, radius, paint); paint.setColor(Color.WHITE); canvas.drawCircle(radius, radius, radius * .72f, paint); paint.setColor(0xfffe2c55); canvas.drawCircle(radius, radius, radius * .27f, paint); }
+
+    private boolean layerKey(TvUi.Layer top, KeyEvent e, boolean down) {
+        int code = e.getKeyCode();
+        boolean used;
+        try { used = top.key(e); } catch (Throwable error) { Log.w(TAG, "layer key failed " + top.getClass().getSimpleName(), error); used = true; }
+        if (used) { if (down) consume(e, top); return true; }
+        if (top == loginPage) return ModalNavigation.key(activity, e);   // native SMS / check-self steps
+        if (isPlayPause(code) && feedPager() != null) { if (down) { consume(e, top); if (e.getRepeatCount() == 0) mediaKey(code); } return true; }
+        if (isNavigation(code)) {
+            // Never let a navigation key fall through to the native page behind a layer.
+            if (down) { consume(e, top); if (isBack(code) && e.getRepeatCount() == 0) close(top); }
+            return true;
+        }
+        return false;
+    }
+
+    private boolean liveKey(KeyEvent e, boolean down) {
+        int code = e.getKeyCode();
+        if (liveRoom != null) {
+            boolean used;
+            try { used = liveRoom.key(e); } catch (Throwable error) { used = false; }
+            if (used) { if (down) consume(e, HOST_OWNER); return true; }
+            if (isMenu(code)) {
+                if (down) { consume(e, HOST_OWNER); if (e.getRepeatCount() == 0) openLivePanel(); }
+                return true;
+            }
+        }
+        return false;   // BACK: native onBackPressed
+    }
+
+    private void openLivePanel() {
+        if (liveRoom == null) return;
+        try { if (livePanel == null) livePanel = liveRoom.panel(livePanelListener); open(livePanel); }
+        catch (Throwable error) { hint("暂时无法打开直播菜单"); }
+    }
+
+    private boolean feedKey(KeyEvent e, boolean down) {
+        int code = e.getKeyCode();
+        boolean first = e.getRepeatCount() == 0;
+        View pager = feedPager();
+        if (pager == null || (kind == TvActivities.Kind.MAIN && nonFeed)) {
+            if (kind != TvActivities.Kind.MAIN) return false;
+            // Native grid page under our backdrop: any remote navigation brings the channel list.
+            if (isNavigation(code) || isPlayPause(code)) {
+                if (down) { consume(e, HOST_OWNER); if (first) openChannels(); }
+                return true;
+            }
+            return false;
+        }
+        switch (code) {
+            case KeyEvent.KEYCODE_DPAD_UP: case KeyEvent.KEYCODE_DPAD_DOWN:
+            case KeyEvent.KEYCODE_CHANNEL_UP: case KeyEvent.KEYCODE_CHANNEL_DOWN:
+                if (down) { consume(e, HOST_OWNER); if (first) move(pager, code == KeyEvent.KEYCODE_DPAD_DOWN || code == KeyEvent.KEYCODE_CHANNEL_DOWN ? 1 : -1, e.getEventTime()); }
+                return true;
+            case KeyEvent.KEYCODE_DPAD_LEFT: case KeyEvent.KEYCODE_DPAD_RIGHT:
+                if (down) { consume(e, HOST_OWNER); seek(code == KeyEvent.KEYCODE_DPAD_RIGHT, e); }
+                return true;
+            case KeyEvent.KEYCODE_DPAD_CENTER: case KeyEvent.KEYCODE_ENTER: case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                if (down && first) beginOk(e);
+                return true;
+            case KeyEvent.KEYCODE_MENU: case KeyEvent.KEYCODE_TV_CONTENTS_MENU: case KeyEvent.KEYCODE_TV_MEDIA_CONTEXT_MENU:
+                if (down) { consume(e, HOST_OWNER); if (first) openVideoPanel(); }
+                return true;
+            case KeyEvent.KEYCODE_BACK: case KeyEvent.KEYCODE_ESCAPE:
+                if (kind != TvActivities.Kind.MAIN) return false;   // detail / theater: native back finishes it
+                if (down) { consume(e, HOST_OWNER); if (first) openChannels(); }
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE: case KeyEvent.KEYCODE_MEDIA_PLAY: case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                if (down) { consume(e, HOST_OWNER); if (first) mediaKey(code); }
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    // ---- OK: short press = pause/resume, long press = like
+
+    private void beginOk(KeyEvent e) {
+        cancelLongPress();
+        okDown = e.getDownTime();
+        okLong = false;
+        long elapsed = Math.max(0, SystemClock.uptimeMillis() - e.getDownTime());
+        ui.postDelayed(longPress, Math.max(0, LONG_PRESS_MS - elapsed));
+    }
+
+    private boolean repeatOk(KeyEvent e) {
+        if (!okLong && e.getEventTime() - e.getDownTime() >= LONG_PRESS_MS) { ui.removeCallbacks(longPress); longPress.run(); }
+        return true;
+    }
+
+    private boolean releaseOk(KeyEvent e) {
+        ui.removeCallbacks(longPress);
+        boolean wasLong = okLong;
+        okDown = 0; okLong = false;
+        if (wasLong || (e.getFlags() & KeyEvent.FLAG_CANCELED) != 0) return true;
+        if (!stack.isEmpty()) return true;
+        View pager = feedPager();
+        if (pager == null) return true;
+        if (e.getEventTime() - e.getDownTime() >= LONG_PRESS_MS) likeByLongPress(pager);
+        else togglePause(pager);
+        return true;
+    }
+
+    private final Runnable longPress = () -> {
+        if (okDown == 0 || okLong || closed || suspended) return;
+        okLong = true;
+        View pager = feedPager();
+        if (pager != null && stack.isEmpty()) likeByLongPress(pager);
+    };
+
+    private void cancelLongPress() { ui.removeCallbacks(longPress); okDown = 0; okLong = false; }
+
+    private void likeByLongPress(View pager) {
+        try {
+            NativeAccount.State account = NativeAccount.read(activity);
+            if (account.available && !account.loggedIn) { if (!requireLogin()) hint("登录后才能点赞"); return; }
+        } catch (Throwable ignored) {}
+        final VideoActions.Snapshot before = VideoActions.snapshot(pager);
+        if (!before.available || !before.canLike) { hint("这条视频暂不支持点赞"); return; }
+        SocialActions.Result result = VideoActions.toggleLike(pager, before);
+        if (result == SocialActions.Result.ITEM_CHANGED) { hint("视频已切换，请再试一次"); return; }
+        if (result != SocialActions.Result.DISPATCHED) { hint("点赞没有成功"); return; }
+        if (!before.likeKnown) return;
+        final boolean want = !before.liked;
+        if (hud != null) hud.likeBurst(want);
+        final long deadline = SystemClock.uptimeMillis() + 2500;
+        ui.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (closed) return;
+                View now = feedPager();
+                VideoActions.Snapshot after = now == null ? VideoActions.Snapshot.EMPTY : VideoActions.snapshot(now);
+                if (after.available && !after.sameItem(before)) return;   // switched away: nothing to report
+                if (after.available && after.likeKnown && after.liked == want) return;
+                if (SystemClock.uptimeMillis() < deadline) { ui.postDelayed(this, 250); return; }
+                hint(want ? "点赞没有成功" : "取消点赞没有成功");
+            }
+        }, 250);
+    }
+
+    private void togglePause(View pager) {
+        if (!toggle()) {
+            int special = LegacyChromeSuppressor.PAGE_VIDEO;
+            try { special = LegacyChromeSuppressor.currentSpecialKind(pager); } catch (Throwable ignored) {}
+            long now = SystemClock.uptimeMillis();
+            // Original touch fallback, never twice within the native double-tap window (that likes).
+            if (special != LegacyChromeSuppressor.PAGE_VIDEO || now - lastTapAt < 700) return;
+            lastTapAt = now;
+            tapVideo(pager);
+        }
+        ui.removeCallbacks(pauseCheck);
+        ui.postDelayed(pauseCheck, 200);
+    }
+
+    private final Runnable pauseCheck = () -> {
+        if (closed || suspended || hud == null) return;
+        boolean paused = paused();
+        if (paused && !lastPaused) { try { hud.showProgress(true); hud.showLongPressHint(); } catch (Throwable ignored) {} }
+        lastPaused = paused;
+    };
+
+    private void mediaKey(int code) {
+        View pager = feedPager();
+        if (pager == null) return;
+        boolean paused = paused();
+        if (code == KeyEvent.KEYCODE_MEDIA_PLAY && !paused) return;
+        if (code == KeyEvent.KEYCODE_MEDIA_PAUSE && paused) return;
+        togglePause(pager);
+    }
+
+    private static boolean toggle() { try { return QualityPolicy.togglePlayback(); } catch (Throwable unavailable) { return false; } }
+    private static boolean paused() { try { return QualityPolicy.isPaused(); } catch (Throwable unavailable) { return false; } }
+
+    private void tapVideo(View pager) {
+        View item = itemView(pager);
+        View target = item == null ? null : item.findViewById(LONG_PRESS_LAYOUT);
+        if (target == null || !target.isShown()) target = pager;
+        long time = SystemClock.uptimeMillis();
+        float x = target.getWidth() * .48f, y = target.getHeight() * .43f;
+        MotionEvent downEvent = MotionEvent.obtain(time, time, MotionEvent.ACTION_DOWN, x, y, 0);
+        MotionEvent upEvent = MotionEvent.obtain(time, time + 40, MotionEvent.ACTION_UP, x, y, 0);
+        try { target.dispatchTouchEvent(downEvent); target.dispatchTouchEvent(upEvent); }
+        catch (Throwable ignored) {}
+        finally { downEvent.recycle(); upEvent.recycle(); }
+    }
+
+    // ---- ↑↓ switch, ←→ seek
+
+    private void move(View pager, int delta, long eventTime) {
+        try {
+            int now = ((Number) pager.getClass().getMethod("getCurrentItem").invoke(pager)).intValue();
+            Object adapter = pager.getClass().getMethod("getAdapter").invoke(pager);
+            if (adapter == null) { hint("这个页面暂时不能切换视频"); return; }
+            int count = ((Number) adapter.getClass().getMethod("getItemCount").invoke(adapter)).intValue();
+            int next = now + delta;
+            if (next < 0) { hint("已经是第一条"); return; }
+            if (next >= count) { hint("正在加载更多"); return; }
+            long sequence = ++switchSequence, started = SystemClock.uptimeMillis();
+            Log.i(TAG, "remoteSwitch=begin seq=" + sequence + " from=" + now + " to=" + next + " eventAgeMs=" + Math.max(0, started - eventTime));
+            // Dual playback keeps the native slide: both videos follow their pages, handoff on settle.
+            if (!TransitionPolicy.movePager(pager, next)) { hint("这个页面暂时不能切换视频"); return; }
+            Log.i(TAG, "page=" + next + " total=" + count + " animated=true");
+            Log.i(TAG, "remoteSwitch=dispatched seq=" + sequence + " pagerCallMs=" + Math.max(0, SystemClock.uptimeMillis() - started));
+            if (active == this && stack.isEmpty() && windowFocus()) {
+                QualityPolicy.setSourceUpgradeVisible(true);
+                try { MediaSourceResolver.prepareVisibleWindow(pager); } catch (Throwable ignored) {}
+            }
+        } catch (Throwable unavailable) {
+            hint("这个页面暂时不能切换视频");
+            Log.w(TAG, "pager unavailable");
+        }
+    }
+
+    private void seek(boolean forward, KeyEvent e) {
+        long now = SystemClock.uptimeMillis();
+        int repeat = e.getRepeatCount();
+        if (repeat > 0 && now - lastSeekAt < SEEK_REPEAT_MS) return;
+        lastSeekAt = now;
+        int step = repeat >= 30 ? 30000 : repeat >= 12 ? 20000 : 10000;
+        boolean ok;
+        try { ok = QualityPolicy.seekBy(forward ? step : -step); } catch (Throwable unavailable) { ok = false; }
+        if (!ok) { if (repeat == 0) hint("这条视频暂不支持快进"); return; }
+        if (hud != null) { try { hud.showProgress(paused()); } catch (Throwable ignored) {} }
+    }
+
+    private static boolean isOk(int code) { return code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER; }
+    private static boolean isMenu(int code) { return code == KeyEvent.KEYCODE_MENU || code == KeyEvent.KEYCODE_TV_CONTENTS_MENU || code == KeyEvent.KEYCODE_TV_MEDIA_CONTEXT_MENU; }
+    private static boolean isBack(int code) { return code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE; }
+    private static boolean isPlayPause(int code) { return code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || code == KeyEvent.KEYCODE_MEDIA_PLAY || code == KeyEvent.KEYCODE_MEDIA_PAUSE; }
+    private static boolean isNavigation(int code) {
+        switch (code) {
+            case KeyEvent.KEYCODE_DPAD_UP: case KeyEvent.KEYCODE_DPAD_DOWN: case KeyEvent.KEYCODE_DPAD_LEFT: case KeyEvent.KEYCODE_DPAD_RIGHT:
+            case KeyEvent.KEYCODE_CHANNEL_UP: case KeyEvent.KEYCODE_CHANNEL_DOWN:
+                return true;
+            default:
+                return isOk(code) || isMenu(code) || isBack(code);
+        }
+    }
+
+    // =====================================================================================
+    // Helpers
+    // =====================================================================================
+
+    private TvUi.Layer top() { return stack.isEmpty() ? null : stack.get(stack.size() - 1); }
+
+    private static View safeView(TvUi.Layer layer) { try { return layer.view(); } catch (Throwable unavailable) { return null; } }
+
+    private boolean consentOverlay() {
+        try { View content = root(); return content != null && PrivacyControls.hasOverlay(content); }
+        catch (Throwable unavailable) { return false; }
+    }
+
+    private boolean windowFocus() {
+        try { return activity.getWindow() != null && activity.getWindow().getDecorView().hasWindowFocus(); }
+        catch (Throwable unavailable) { return false; }
+    }
+
+    private int px(float value) { return TvStyle.px(activity, value); }
+
+    /** Translucent v5 pill (hint / special-page text): 62% dark glass, hairline, white text. */
+    private TextView pill(int size) {
+        TextView v = TvStyle.text(activity, "", size, TvStyle.INK, false);
+        v.setGravity(Gravity.CENTER);
+        GradientDrawable bg = TvStyle.pill(activity, 0x9e141720);
+        bg.setStroke(Math.max(1, px(1.5f)), 0x1fffffff);
+        v.setBackground(bg);
+        v.setPadding(px(30), px(14), px(30), px(14));
+        v.setFocusable(false);
+        v.setClickable(false);
+        return v;
+    }
+
+    /** 0x7f0a0776 when it holds the feed; otherwise the android.R.id.content child holding it. */
+    private View shrinkTarget(View pager) {
+        View content = activity.findViewById(CONTENT_ID);
+        if (content != null && content != overlay && contains(content, pager) && !contains(content, overlay)) return content;
+        FrameLayout root = root();
+        if (root == null || pager == null) return null;
+        View v = pager;
+        while (v.getParent() instanceof View && v.getParent() != root) v = (View) v.getParent();
+        return v.getParent() == root && v != overlay ? v : null;
+    }
+
+    private static boolean contains(View parent, View child) {
+        if (parent == null || child == null) return false;
+        for (ViewParent p = child.getParent(); p instanceof View; p = p.getParent()) if (p == parent) return true;
+        return false;
+    }
+
+    /**
+     * Compositor-only left viewport (scale + translation with zero pivot) for a right panel; never
+     * resizes or recreates the decoder surface. Same math as the former RightViewport: factor
+     * clamp(.5..1, (width-drawer)/width), left-aligned, vertically centred, exact restore.
+     */
+    private static final class Viewport {
+        private View target;
+        private float sx, sy, pivotX, pivotY, tx, ty;
+        private int width, height, drawer, generation;
+        private boolean shown;
+
+        void show(View content, int width, int height, int drawer, boolean animate) {
+            if (content == null || width <= 0 || height <= 0) return;
+            boolean targetChanged = content != target;
+            if (targetChanged) {
+                restore(false);
+                target = content;
+                sx = content.getScaleX(); sy = content.getScaleY(); pivotX = content.getPivotX(); pivotY = content.getPivotY();
+                tx = content.getTranslationX(); ty = content.getTranslationY();
+            }
+            boolean changed = targetChanged || !shown || this.width != width || this.height != height || this.drawer != drawer;
+            shown = true; this.width = width; this.height = height; this.drawer = drawer;
+            if (!changed) return;
+            float factor = factor(width, drawer);
+            float x = (target.getLeft() + tx + pivotX * (1 - sx)) * factor - target.getLeft();
+            float y = height * (1 - factor) / 2 + (target.getTop() + ty + pivotY * (1 - sy)) * factor - target.getTop();
+            ++generation;
+            target.animate().cancel();
+            target.setTranslationX(target.getTranslationX() + target.getPivotX() * (1 - target.getScaleX()));
+            target.setTranslationY(target.getTranslationY() + target.getPivotY() * (1 - target.getScaleY()));
+            target.setPivotX(0); target.setPivotY(0);
+            if (animate && TvStyle.animationsEnabled() && target.isAttachedToWindow())
+                target.animate().scaleX(sx * factor).scaleY(sy * factor).translationX(x).translationY(y).setDuration(TvStyle.IN_MS).setInterpolator(TvStyle.EASE).withEndAction(null).start();
+            else { target.setScaleX(sx * factor); target.setScaleY(sy * factor); target.setTranslationX(x); target.setTranslationY(y); }
+        }
+
+        /** Starts the restore once; repeated calls while it animates do not restart it. */
+        void hide(boolean animate) { if (!shown) return; shown = false; restore(animate); }
+
+        void release() { shown = false; restore(false); target = null; }
+
+        private void restore(boolean animate) {
+            if (target == null) return;
+            final View old = target;
+            final int token = ++generation;
+            old.animate().cancel();
+            if (animate && TvStyle.animationsEnabled() && old.isAttachedToWindow()) {
+                old.animate().scaleX(sx).scaleY(sy).translationX(tx + pivotX * (1 - sx)).translationY(ty + pivotY * (1 - sy))
+                        .setDuration(TvStyle.OUT_MS).setInterpolator(TvStyle.EASE)
+                        .withEndAction(() -> { if (token == generation && !shown) { exact(old); if (target == old) target = null; } }).start();
+            } else { exact(old); target = null; }
+        }
+
+        private void exact(View view) {
+            view.setScaleX(sx); view.setScaleY(sy); view.setPivotX(pivotX); view.setPivotY(pivotY);
+            view.setTranslationX(tx); view.setTranslationY(ty);
+        }
+
+        static float factor(int width, int drawer) { return Math.max(.5f, Math.min(1f, (width - drawer) / (float) Math.max(1, width))); }
     }
 }

@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Offline native Follow contract + original-listener routing regression checks."""
+"""Offline native Follow contract + original-listener routing regression checks (v5).
+
+The follow skylight smali patch must stay idempotent and keep calling the public static
+FollowContent.onNativeCollapsed(Object) facade, which is a no-op in v5 (the 关注 avatar strip is
+drawn by FullscreenHud). FollowActions keeps reading and clicking the native live rooms.
+Fixtures only: no device, no network, no full application run.
+"""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -33,6 +39,8 @@ with tempfile.TemporaryDirectory(prefix='follow-check-') as tmp:
     strip_hook = lambda value: re.sub(r'    # TV_FOLLOW_CONTENT_RESTORE\n    invoke-static \{p0\}, Lorg/tv/douyin/patch/FollowContent;->onNativeCollapsed\(Ljava/lang/Object;\)V\n', '', value)
     assert strip_hook(pnew[pnew.index(marker):]) == strip_hook(old['.method public final p(Z)V'][old['.method public final p(Z)V'].index(marker):])
     assert '->setNeedIntercept(Z)V' in pnew and '->setSkyLightAnimating(Z)V' in pnew
+    hook = 'invoke-static {p0}, Lorg/tv/douyin/patch/FollowContent;->onNativeCollapsed(Ljava/lang/Object;)V'
+    assert hook in pnew and hook in new['.method public final o()V'], 'Skylight collapse must keep calling the v5 facade'
     assert '->setTranslationY(F)V' in pnew and '->cancel()V' in pnew and '0x8d' not in pnew
 
     fixtures = {
@@ -86,21 +94,13 @@ public class FollowActionsTest {
   setup();bound=bind(0,10);bound.attached=false;key=FollowActions.items(a).get(0).key;FollowActions.click(a,key);rv.drain();rv.drain();yes(bound.clicks==0,"detached target rejected");
   setup();pager.current=1;yes(FollowActions.items(a).isEmpty(),"current native tab required");
   setup();rail.Q.add(new Row(10));yes(FollowActions.items(a).size()==2,"duplicate stable room keys removed");
-  setup();bound=bind(0,10);View secondBound=bind(1,20);ViewGroup overlay=new ViewGroup();FollowContent content=new FollowContent(a,overlay);
-  yes(!content.key(new KeyEvent(0,22)),"inactive content cannot consume playback right");yes(content.enter(),"explicit content entry");
-  yes(component.n.visibility==View.VISIBLE&&bound.background!=null,"original native rail and selected native view highlighted");
-  yes(Math.abs(component.p.sx-component.p.sy)<.001&&component.p.ty>0&&component.p.ty+component.p.height*component.p.sy<=1080.1,"video proportionally fits below rail without crop");
-  yes(component.n.height*component.n.sy<=216.1,"compact rail height");yes(bound.clicks==0&&secondBound.clicks==0,"enter never auto clicks");
-  content.key(new KeyEvent(0,22));yes(bound.background==null&&secondBound.background!=null&&rv.scrolled==1,"right moves original item outline and native scroll");
-  content.key(new KeyEvent(0,23));content.key(new KeyEvent(0,23,1));yes(secondBound.clicks==1,"only explicit first OK invokes native listener");content.key(new KeyEvent(1,23));
-  component.n.visibility=View.INVISIBLE;component.p.ty=0;FollowContent.onNativeCollapsed(component);yes(component.n.visibility==View.VISIBLE&&component.p.ty>0,"native refresh restores explicit content synchronously");
-  yes(content.key(new KeyEvent(0,20))&&!content.isActive(),"down exits content");yes(content.key(new KeyEvent(0,20,1))&&content.key(new KeyEvent(1,20)),"held down and keyup cannot leak to next video");
-  yes(component.n.visibility==View.INVISIBLE&&component.p.sx==1&&component.p.sy==1&&component.p.ty==0&&secondBound.background==null&&overlay.children.isEmpty(),"exit restores transforms native backgrounds and hint");
-  FollowContent.onNativeCollapsed(component);yes(component.n.visibility==View.INVISIBLE,"fullscreen native callback never opens rail");
-  yes(content.enter(),"reentry");yes(!content.key(new KeyEvent(0,4))&&!content.isActive(),"back exits and forwards navigation command");
-  yes(content.enter(),"menu reentry");yes(!content.key(new KeyEvent(0,82))&&!content.isActive(),"menu exits and forwards bottom menu command");content.release();
+  // v5: the smali-facing facade is a static no-op; native collapse never re-opens or moves the rail.
+  setup();bound=bind(0,10);component.n.visibility=View.INVISIBLE;component.p.ty=0;FollowContent.onNativeCollapsed(component);FollowContent.onNativeCollapsed(null);
+  yes(component.n.visibility==View.INVISIBLE&&component.p.ty==0&&component.p.sx==1&&bound.background==null&&bound.clicks==0,"facade leaves native rail, video and rooms untouched");
+  try{java.lang.reflect.Method m=FollowContent.class.getMethod("onNativeCollapsed",Object.class);yes(java.lang.reflect.Modifier.isStatic(m.getModifiers())&&m.getReturnType()==void.class,"public static (Ljava/lang/Object;)V hook target");}catch(NoSuchMethodException e){throw new AssertionError("hook target missing",e);}
+  yes(FollowContent.class.getConstructors().length==0,"facade has no UI instance");
   System.out.println("PASS: Follow native rooms, hidden original clicks, offscreen binding, stale-page/root/data guards, bounded retries, duplicate keys");
-  System.out.println("PASS: native content rail focus, proportional geometry, explicit click only, refresh restoration, exit key ownership");
+  System.out.println("PASS: v5 FollowContent facade is a static no-op hook target");
  }
 }'''
     }
