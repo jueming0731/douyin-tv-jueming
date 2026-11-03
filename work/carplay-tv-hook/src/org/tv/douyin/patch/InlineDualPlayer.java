@@ -74,6 +74,8 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
     private NativePlaybackSource pendingSource;
     private boolean pendingPlaying;
     private Ticket nativeUiTicket;
+    /** Last navigation direction: the single spare decoder prewarms that neighbour. */
+    private int direction = 1;
 
     private static final class Resume {
         final WeakReference<Object> aweme; final long position; final boolean playing;
@@ -260,6 +262,8 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         }
         if (coordinator != null && foreground != null && position <= 250) {
             playing = play;
+            int from = indexOf(host, foreground.source.aweme), to = indexOf(host, source.aweme);
+            if (from >= 0 && to >= 0 && from != to) direction = to > from ? 1 : -1;
             if (!settled(source.aweme)) { pendingSource = source; pendingPlaying = play; return; } // hand over when the slide lands
             pendingSource = null;
             Result result = coordinator.request(item(source));
@@ -354,8 +358,9 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         prune(); if (slots.size() >= 2) return; // an old decoder is still stopping; never run three
         try {
             List<?> rows = rows(feed); int index = currentItem(feed);
-            if (rows == null || index < 0 || index >= rows.size() || rows.get(index) != foreground.source.aweme || index + 1 >= rows.size()) return;
-            Object next = rows.get(index + 1);
+            int target = index + direction;
+            if (rows == null || index < 0 || index >= rows.size() || rows.get(index) != foreground.source.aweme || target < 0 || target >= rows.size()) return;
+            Object next = rows.get(target);
             if (next == predicted && coordinator.state() != State.ACTIVE) return;
             String id = (String) NativePlaybackSource.call(next, "getAid");
             NativePlaybackSource source = known.get(id);
@@ -676,12 +681,15 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
     private void layoutFrame() {
         View feed = pager.get(); if (closed || feed == null || container == null) return;
         HashSet<View> wanted = new HashSet<>();
-        int height = Math.max(1, container.getHeight());
         for (NativeExoSlot slot : slots) {
             if (slot.released()) continue;
             View page = null; Object holder = null;
             try { holder = holder(feed, slot.source.aweme); Object item = holder == null ? null : field(holder, "R"); page = item instanceof View ? (View) item : null; } catch (Exception ignored) {}
-            float y = page == null || page.getParent() == null ? height : page.getTop() + page.getTranslationY();
+            // A page not laid out yet keeps its video directly BEHIND the foreground (still drawn,
+            // so its TextureView latches the first frame); off-screen views are never drawn.
+            float y = page == null || page.getParent() == null ? 0 : page.getTop() + page.getTranslationY();
+            if (slot != foreground && page == null && foreground != null && foreground.scene.getParent() == container
+                    && container.indexOfChild(slot.scene) > container.indexOfChild(foreground.scene)) foreground.scene.bringToFront();
             if (slot.scene.getTranslationY() != y) slot.scene.setTranslationY(y);
             boolean shows = slot == foreground || slot.holdingFrame();
             if (holder != null && shows) try {
@@ -783,6 +791,7 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         Object raw = type.getField("a").get(adapter);
         return raw instanceof List ? (List<?>) raw : null;
     }
+    private static int indexOf(View feed, Object aweme) { try { List<?> rows = rows(feed); return rows == null ? -1 : rows.indexOf(aweme); } catch (Exception e) { return -1; } }
     private static int currentItem(View feed) { try { return ((Number) NativePlaybackSource.call(feed, "getCurrentItem")).intValue(); } catch (Exception e) { return -1; } }
     private static int itemCount(View feed) { try { List<?> rows = rows(feed); return rows == null ? 0 : rows.size(); } catch (Exception e) { return 0; } }
     private static boolean isSelected(View feed, Object aweme) {
@@ -809,24 +818,36 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         return null;
     }
 
-    /** Device-declared hardware AVC concurrency for both adjacent sources; cached per format pair. */
+    /** Device-declared hardware decoding for BOTH adjacent sources at once (AVC and/or HEVC),
+     * cached per format pair. Same codec type needs two instances; mixed types one each. */
     private static boolean dual(NativePlaybackSource a, NativePlaybackSource b) {
-        if (Build.VERSION.SDK_INT < 23 || !a.avc || !b.avc || a.width <= 0 || a.height <= 0 || b.width <= 0 || b.height <= 0 || a.fps <= 0 || b.fps <= 0) return false;
-        String key = a.width + "x" + a.height + "@" + a.fps + "/" + b.width + "x" + b.height + "@" + b.fps;
+        if (Build.VERSION.SDK_INT < 23 || !(a.avc || a.hevc) || !(b.avc || b.hevc) || a.width <= 0 || a.height <= 0 || b.width <= 0 || b.height <= 0 || a.fps <= 0 || b.fps <= 0) return false;
+        String ma = a.avc ? "video/avc" : "video/hevc", mb = b.avc ? "video/avc" : "video/hevc";
+        String key = ma + a.width + "x" + a.height + "@" + a.fps + "/" + mb + b.width + "x" + b.height + "@" + b.fps;
         Boolean cached = capability.get(key); if (cached != null) return cached;
-        boolean result = false;
+        boolean result;
         try {
-            for (MediaCodecInfo codec : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
-                String name = codec.getName().toLowerCase(Locale.ROOT);
-                if (codec.isEncoder() || name.startsWith("omx.google.") || name.startsWith("c2.android.") || Build.VERSION.SDK_INT >= 29 && (!codec.isHardwareAccelerated() || codec.isSoftwareOnly())) continue;
-                for (String mime : codec.getSupportedTypes()) if ("video/avc".equals(mime)) {
-                    MediaCodecInfo.CodecCapabilities c = codec.getCapabilitiesForType(mime);
-                    if (c.getMaxSupportedInstances() >= 2 && c.getVideoCapabilities().areSizeAndRateSupported(a.width, a.height, a.fps) && c.getVideoCapabilities().areSizeAndRateSupported(b.width, b.height, b.fps)) result = true;
-                }
-                if (result) break;
-            }
+            if (ma.equals(mb)) result = instances(ma, a, b) >= 2;
+            else result = instances(ma, a, null) >= 1 && instances(mb, b, null) >= 1;
         } catch (RuntimeException unavailable) { result = false; }
         capability.put(key, result);
+        Log.i(TAG, "dual_capability " + key + " = " + result);
         return result;
+    }
+    /** Max concurrent instances of the best hardware decoder for this MIME supporting the sizes. */
+    private static int instances(String mime, NativePlaybackSource a, NativePlaybackSource b) {
+        int best = 0;
+        for (MediaCodecInfo codec : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
+            String name = codec.getName().toLowerCase(Locale.ROOT);
+            if (codec.isEncoder() || name.startsWith("omx.google.") || name.startsWith("c2.android.") || Build.VERSION.SDK_INT >= 29 && (!codec.isHardwareAccelerated() || codec.isSoftwareOnly())) continue;
+            for (String type : codec.getSupportedTypes()) if (mime.equalsIgnoreCase(type)) {
+                MediaCodecInfo.CodecCapabilities c = codec.getCapabilitiesForType(type);
+                MediaCodecInfo.VideoCapabilities v = c.getVideoCapabilities(); if (v == null) continue;
+                if (!v.areSizeAndRateSupported(a.width, a.height, a.fps)) continue;
+                if (b != null && !v.areSizeAndRateSupported(b.width, b.height, b.fps)) continue;
+                best = Math.max(best, c.getMaxSupportedInstances());
+            }
+        }
+        return best;
     }
 }

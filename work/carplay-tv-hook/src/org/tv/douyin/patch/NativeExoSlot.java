@@ -141,7 +141,7 @@ final class NativeExoSlot implements PlaybackHandoff.Player, TextureView.Surface
         }
         scene.setVisibility(View.INVISIBLE);
         trace("stopping");
-        ui.postDelayed(this::finalRelease,400);
+        ui.postDelayed(this::finalRelease,250);
     }
     private void finalRelease() {
         try{if(player!=null){player.release();player=null;}}catch(RuntimeException failure){player=null;}

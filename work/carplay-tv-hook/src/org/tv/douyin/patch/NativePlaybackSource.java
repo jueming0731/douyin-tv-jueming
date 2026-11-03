@@ -11,7 +11,7 @@ final class NativePlaybackSource {
     final String id,url,key;
     final long scope,expires;
     final int width,height,fps;
-    final boolean avc;
+    final boolean avc,hevc;
     long startPositionMs;
     NativePlaybackSource(Object aweme,Object video,Object address,long scope)throws Exception {
         if(aweme==null||video==null||address==null)throw new IllegalArgumentException("missing native source");
@@ -25,7 +25,16 @@ final class NativePlaybackSource {
         if(key==null||key.isEmpty())throw new IllegalArgumentException("missing native cache key");
         long expiry=0;try{expiry=address.getClass().getField("cdnUrlExpired").getLong(address);}catch(ReflectiveOperationException absent){}
         expires=expiry;QualityPolicy.SelectionDiagnostics d=QualityPolicy.diagnosticsFor(video);QualityPolicy.SourceInfo info=d==null?null:d.selected;
-        width=info==null?0:info.width;height=info==null?0:info.height;fps=info==null?0:info.fps;avc=info!=null&&!info.hevc;
+        int w=info==null?0:info.width,h=info==null?0:info.height,f=info==null?0:info.fps;boolean hevcSource=info!=null&&info.hevc,known=info!=null;
+        if(!known){
+            // AUTO keeps the native choice, which has no selector diagnostics: read the shipped
+            // models instead (Video size, PlayAddr codec). Frame rate is unknown there; 30 is
+            // the feed norm and only feeds the device capability query.
+            try{w=((Number)call(video,"getWidth")).intValue();h=((Number)call(video,"getHeight")).intValue();
+                hevcSource=Boolean.TRUE.equals(call(address,"isH265"));f=30;known=w>0&&h>0;}
+            catch(Exception unavailable){w=0;h=0;f=0;known=false;}
+        }
+        width=w;height=h;fps=f;avc=known&&!hevcSource;hevc=known&&hevcSource;
         requireCurrent();
     }
     void requireCurrent()throws IOException{
