@@ -43,6 +43,7 @@ final class PlatformSlot implements PlaybackHandoff.Player, TextureView.SurfaceT
     private Bitmap background;
     private boolean requested, prepared, promoted, closed, failed, pausedAtFrame;
     private int videoWidth, videoHeight;
+    int errorCode,httpStatus;
     private long heldPosition;
     PlatformSlot(Context context, FrameLayout container, LocalSource source, PlaybackHandoff.Ticket ticket, Listener listener) {
         this.context=context;this.source=source;this.ticket=ticket;this.listener=listener;
@@ -68,7 +69,7 @@ final class PlatformSlot implements PlaybackHandoff.Player, TextureView.SurfaceT
                 public void size(int w,int h){if(!closed){videoWidth=w;videoHeight=h;fit();freezeIfReady();}}
                 public void frame(){if(!closed){trace("rendering_start");gate.decoded();freezeIfReady();}}
                 public void prepared(){if(!closed){trace("prepared_not_frame");prepared=true;player.setVolume(0,0);player.start();freezeIfReady();}}
-                public void error(int code){trace("error_"+code);failure();}
+                public void error(int code,int http){errorCode=code;httpStatus=http;trace("error_"+code+"_http_"+http);failure();}
                 public void ended(){if(!closed&&promoted)ui.post(()->{if(!closed)listener.completed(PlatformSlot.this);});}
             });
         } catch(Exception error) { failure(); }

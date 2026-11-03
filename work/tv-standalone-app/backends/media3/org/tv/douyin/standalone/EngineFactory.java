@@ -53,7 +53,14 @@ final class EngineFactory {
                 }
                 @Override public void onRenderedFirstFrame(){if(!closed)events.frame();}
                 @Override public void onVideoSizeChanged(VideoSize size){if(!closed)events.size(Math.round(size.width*(size.pixelWidthHeightRatio>0?size.pixelWidthHeightRatio:1)),size.height);}
-                @Override public void onPlayerError(PlaybackException error){if(!closed)events.error(error.errorCode);}
+                @Override public void onPlayerError(PlaybackException error){if(!closed){
+                    int httpStatus=0;Throwable cause=error;
+                    for(int depth=0;cause!=null&&depth<8;depth++){
+                        if(cause instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException){httpStatus=((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)cause).responseCode;break;}
+                        Throwable next=cause.getCause();if(next==cause)break;cause=next;
+                    }
+                    events.error(error.errorCode,httpStatus);
+                }}
             });
             player.addAnalyticsListener(new AnalyticsListener(){
                 @Override public void onVideoDecoderInitialized(EventTime time,String decoder,long timestamp,long duration){

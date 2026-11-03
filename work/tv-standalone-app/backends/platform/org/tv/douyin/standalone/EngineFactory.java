@@ -17,7 +17,7 @@ final class EngineFactory {
             player.setOnPreparedListener(p->events.prepared());
             player.setOnInfoListener((p,what,extra)->{if(what==MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START)events.frame();return false;});
             player.setOnVideoSizeChangedListener((p,w,h)->events.size(w,h));
-            player.setOnErrorListener((p,what,extra)->{events.error(what);return true;});
+            player.setOnErrorListener((p,what,extra)->{events.error(extra!=0?extra:what,0);return true;});
             player.setOnCompletionListener(p->events.ended());
             source.bind(context,player);player.prepareAsync();
         }

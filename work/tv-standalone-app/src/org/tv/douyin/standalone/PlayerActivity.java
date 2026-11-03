@@ -35,7 +35,7 @@ public final class PlayerActivity extends Activity implements Factory, AsyncHost
     private Ticket foregroundTicket;
     private Item lastPrediction;
     private boolean resumed, playing=true, focusHeld, focusAllowed=true, serialMode, external;
-    private boolean dualDeclared, inputError;
+    private boolean dualDeclared, inputError, awaitingRetry;
     private int index, epoch;
     private PlaybackSelection selection;
     private long bootDeadline, requestAt;
@@ -84,7 +84,7 @@ public final class PlayerActivity extends Activity implements Factory, AsyncHost
         }}catch(RuntimeException unavailable){}return false;
     }
     private boolean retryPublic(PlatformSlot slot){
-        if(slot.source.remote==null||slot!=boot&&slot!=foreground)return false;
+        if(slot.source.remote==null||slot!=boot&&slot!=foreground||!PlaybackProblem.canTryAlternative(slot.errorCode,slot.httpStatus))return false;
         LocalSource next=slot.source.nextCandidate();
         if(next==null||next.remote.expired(System.currentTimeMillis()/1000L))return false;
         sources.set(index,next);serialMode=true;start(index);return true;
@@ -103,14 +103,14 @@ public final class PlayerActivity extends Activity implements Factory, AsyncHost
     private int find(Item item) { for(int n=0;n<sources.size();n++)if(sources.get(n).id.equals(item.id))return n;return -1; }
     private void start(int target) {
         if(!resumed||sources.isEmpty()||!shutdown())return;index=Math.max(0,Math.min(sources.size()-1,target));epoch++;
-        selection.reset(index);bindFocusListener();lastPrediction=null;
-        try{sources.get(index).requireFresh();}catch(java.io.IOException expired){note("地址已过期；请返回影库更新列表");return;}
+        selection.reset(index);awaitingRetry=false;bindFocusListener();lastPrediction=null;
+        try{sources.get(index).requireFresh();}catch(java.io.IOException expired){awaitingRetry=true;note("地址已过期；请返回影库更新列表");return;}
         boot=new PlatformSlot(this,root,sources.get(index),null,this);slots.add(boot);
         boot.scene.bringToFront();status.bringToFront();bootDeadline=SystemClock.uptimeMillis()+8000;boot.prepare();note("正在准备视频");
     }
     private final Runnable tick=new Runnable(){public void run(){
         if(!resumed)return;
-        if(boot!=null&&SystemClock.uptimeMillis()>bootDeadline){PlatformSlot timed=boot;if(!retryPublic(timed)){boot=null;dispose(timed);note("视频准备超时；可切下一条或返回影库更新列表");}}
+        if(boot!=null&&SystemClock.uptimeMillis()>bootDeadline){PlatformSlot timed=boot;if(!retryPublic(timed)){boot=null;dispose(timed);awaitingRetry=true;note("视频准备超时；确定重试，上下切换或返回影库更新列表");}}
         if(coordinator!=null){
             coordinator.tick();
             if(coordinator.state()==State.ACTIVE&&playing&&focusAllowed&&focusHeld&&!serialMode&&!external&&index+1<sources.size()){
@@ -168,10 +168,15 @@ public final class PlayerActivity extends Activity implements Factory, AsyncHost
     @Override public void failed(PlatformSlot slot) {
         if(!resumed||!slots.contains(slot))return;
         if(retryPublic(slot))return;
-        if(slot==boot){boot=null;dispose(slot);note("当前源无法播放；可切下一条或返回影库更新列表");return;}
+        if(slot==boot||slot==foreground){
+            String problem=PlaybackProblem.message(slot.errorCode,slot.httpStatus);
+            epoch++;boolean released=shutdown();awaitingRetry=released;
+            if(released)note(problem+"\n已停止自动重试；确定重试，上下切换或返回影库。");
+            return;
+        }
         serialMode=true; // one failed concurrent attempt disables prewarming for this Activity session
         if(coordinator!=null)coordinator.unavailable(slot.ticket!=null?slot.ticket:foregroundTicket,Failure.RESOURCE_LIMIT);
-        note("预热失败，已停用并行预热；后续使用单播放器");
+        note("下一条预热失败，已停用并行预热。 "+PlaybackProblem.message(slot.errorCode,slot.httpStatus));
     }
     @Override public void completed(PlatformSlot slot) {
         if(coordinator!=null&&slot==foreground&&coordinator.ownsForeground(foregroundTicket)){if(selection.target()!=index)return;if(getSharedPreferences("settings",0).getBoolean("autoplay",true)&&index+1<sources.size())navigate(1);else{playing=false;coordinator.setPlaying(false);note("播放结束 · 上下选择其他视频 · 返回影库");}}
@@ -232,7 +237,7 @@ public final class PlayerActivity extends Activity implements Factory, AsyncHost
         if(!ours)return super.dispatchKeyEvent(event);
         if(event.getAction()!=KeyEvent.ACTION_DOWN||event.getRepeatCount()!=0)return true;
         if(key==19||key==20)navigate(key==20?1:-1);
-        else if(key==23||key==66){playing=!playing;if(coordinator!=null)coordinator.setPlaying(playing);}
+        else if(key==23||key==66){if(awaitingRetry){start(selection.target());return true;}playing=!playing;if(coordinator!=null)coordinator.setPlaying(playing);}
         else if(key==21||key==22){if(coordinator!=null){coordinator.invalidateWarm();if(foreground!=null)foreground.seek(key==22?10000:-10000);}}
         else favorite();return true;
     }

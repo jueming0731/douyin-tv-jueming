@@ -7,7 +7,7 @@ import android.view.Surface;
 interface PlayerEngine {
     interface Events {
         void prepared(); void frame(); void size(int width,int height);
-        void error(int code); void ended();
+        void error(int code,int httpStatus); void ended();
     }
     void prepare(Context context,LocalSource source,Surface surface,Events events) throws Exception;
     void setVolume(float left,float right);

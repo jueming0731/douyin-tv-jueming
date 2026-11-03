@@ -1,3 +1,15 @@
+# 2026-11-03 功能接线核查与原生错误恢复 0.3.1
+
+- 新增播放错误分类/受限源备用策略20项检查通过；既有媒体库29项、iframe32项、连续目标/导航29项、首帧21项、协调器48场景/1212断言、OAuth模拟8项全部通过。
+- Media3和系统MediaPlayer两种后端均完整构建通过，源码哈希逐项与报告一致；无.so、无测试视频。未签名、未安装、未接触电视或模拟器。
+- Media3 APK：3,212,616字节，SHA256 `1d1abbc22e6d03c9cba2d4ca6dd8a2ed1634ac6164a79ab1289208a1cfd9e0e1`。产物 `build/media3/tv-standalone-unsigned.apk`。
+- 系统后端APK：53,780字节，SHA256 `26f05bd9085d57d080ca4012c3bbba49d966391846d9eb12c66e3e8844385312`，只用于对应后端构建校验，不替代Media3网络播放。
+- 日志：`/tmp/standalone-tests-v31.log`、`/tmp/standalone-build-v31.log`、`/tmp/standalone-build-platform-v31.log`。
+- 原APK恢复尝试 `python3 scripts/prepare.py` 实际退出2，缺匹配原APK；未生成还原树。完整功能缺口、确切材料与已尝试途径见 [FEATURE_PARITY.md](FEATURE_PARITY.md)。
+- 本轮没有真实平台登录、推荐、播放或互动成功结果。20项新增测试是逻辑分类，不是网络/解码器运行证据；播放错误后停止自动重开的Android时序尚未运行验证。
+
+以下为历史记录。
+
 # 2026-11-03 连续浏览与切换改进 0.3.0 验证
 
 - 新增连续切片目标与官网导航策略29项、标准OAuth模拟8项通过；原iframe32项、媒体库29项、帧门控21项、协调器48场景/1212断言继续通过。
