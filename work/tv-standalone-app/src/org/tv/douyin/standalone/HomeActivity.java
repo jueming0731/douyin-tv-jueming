@@ -22,6 +22,7 @@ public final class HomeActivity extends Activity {
   TextView title=new TextView(this);title.setText("决明电视  /  我的影库");title.setTextSize(28);title.setTextColor(Color.WHITE);root.addView(title);
   status=new TextView(this);status.setTextSize(15);status.setTextColor(0xffaabbd0);status.setPadding(0,px(8),0,px(12));root.addView(status);
   LinearLayout publicNav=new LinearLayout(this);root.addView(publicNav);
+  button(publicNav,"官网连续浏览（试验）",()->startActivity(new Intent(this,OfficialFeedActivity.class)));
   button(publicNav,"抖音公开视频",()->startActivity(new Intent(this,PublicVideoActivity.class)));
   LinearLayout nav=new LinearLayout(this);root.addView(nav);
   for(String t:new String[]{"全部","收藏","最近"})button(nav,t,()->{tab=t;render();});
@@ -54,9 +55,9 @@ public final class HomeActivity extends Activity {
  }
  private void settings(){new AlertDialog.Builder(this).setTitle("设置与内容来源").setItems(new String[]{"自动播放下一条："+(getSharedPreferences("settings",0).getBoolean("autoplay",true)?"开":"关"),"双播放器预热："+(getSharedPreferences("settings",0).getBoolean("dual",true)?"开":"关"),"播放横竖测试片（非抖音内容）","清空媒体库、收藏和记录","关于 / 开源组件"},(d,n)->{
   if(n<2){String key=n==0?"autoplay":"dual";android.content.SharedPreferences p=getSharedPreferences("settings",0);p.edit().putBoolean(key,!p.getBoolean(key,true)).apply();}
-  else if(n==2)startActivity(new Intent(this,PlayerActivity.class).putExtra("mode","demo"));
+  else if(n==2){try{if(getAssets().list("samples").length==0){status.setText("当前精简构建未包含测试片；可导入本地视频验证播放。");return;}}catch(IOException e){return;}startActivity(new Intent(this,PlayerActivity.class).putExtra("mode","demo"));}
   else if(n==3)new AlertDialog.Builder(this).setMessage("清空已导入列表和本机收藏、记录？不会删除原视频文件。").setNegativeButton("取消",null).setPositiveButton("清空",(a,b)->{if(busy)return;busy=true;io.execute(()->{Library.clear(this);ui.post(()->{busy=false;if(!isDestroyed())refresh();});});}).show();
-  else new AlertDialog.Builder(this).setTitle("决明电视 0.2").setMessage("独立电视播放器；不隶属于抖音。\n\n当前支持：本地视频、用户授权媒体列表、收藏、记录与连续播放。没有可用的平台登录凭据或推荐接口授权，不模拟登录、点赞、评论。\n\nMedia3 / AndroidX / Guava 等开源组件的版本、许可证与来源随源码及 APK assets/THIRD_PARTY_NOTICES.txt 提供。\n\n媒体列表仅存本机私有目录，关闭备份，不采集账号和统计信息。").setPositiveButton("知道了",null).show();
+  else new AlertDialog.Builder(this).setTitle("决明电视").setMessage("独立电视播放器；不隶属于抖音。\n\n当前支持：本地视频、用户授权媒体列表、收藏、记录与连续播放。没有可用的平台登录凭据或推荐接口授权，不模拟登录、点赞、评论。\n\nMedia3 / AndroidX / Guava 等开源组件的版本、许可证与来源随源码及 APK assets/THIRD_PARTY_NOTICES.txt 提供。\n\n媒体列表仅存本机私有目录，关闭备份。官网浏览的Cookie由系统WebView管理，可在官网页面操作栏清除；官网本身的数据处理规则仍适用。").setPositiveButton("知道了",null).show();
  }).setNegativeButton("返回",null).show();}
  @Override protected void onDestroy(){ui.removeCallbacksAndMessages(null);io.shutdown();super.onDestroy();}
 }

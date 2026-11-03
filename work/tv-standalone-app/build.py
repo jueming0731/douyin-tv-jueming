@@ -18,6 +18,7 @@ p.add_argument('--java-home', type=Path, required=True)
 p.add_argument('--android-jar', type=Path, required=True)
 p.add_argument('--build-tools', type=Path, required=True)
 p.add_argument('--test-sign', action='store_true', help='Sign with a separate generated standalone TEST identity; never uses the car app key')
+p.add_argument('--include-demo', action='store_true', help='Include generated test clips; excluded from the lean APK by default')
 args = p.parse_args()
 env = os.environ.copy()
 env['JAVA_HOME'] = str(args.java_home.resolve())
@@ -36,7 +37,7 @@ shutil.copyfile(home/'THIRD_PARTY_NOTICES.txt',build/'assets/THIRD_PARTY_NOTICES
 shutil.copytree(home/'licenses',build/'assets/licenses')
 samples = build / 'assets' / 'samples'
 samples.mkdir()
-for name, size, frequency in [('landscape', '640x360', 440), ('portrait', '360x640', 660), ('landscape2', '640x360', 880)]:
+for name, size, frequency in ([('landscape', '640x360', 440), ('portrait', '360x640', 660), ('landscape2', '640x360', 880)] if args.include_demo else []):
     run('ffmpeg', '-hide_banner', '-loglevel', 'error', '-y',
         '-f', 'lavfi', '-i', 'testsrc2=size=' + size + ':rate=30',
         '-f', 'lavfi', '-i', 'sine=frequency=' + str(frequency) + ':sample_rate=48000',
@@ -114,7 +115,7 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 report = {'scope': 'standalone TV app / official public web player + imported media; NOT official Douyin client',
           'backend': args.backend, 'min_sdk': int(minimum), 'dependencies': locked,
-          'package': 'org.tv.douyin.standalone', 'signed': False, 'runtime_tested': False,
+          'package': 'org.tv.douyin.standalone', 'signed': False, 'runtime_tested': False, 'demo_included': args.include_demo,
           'apk_sha256': digest(output), 'apk_bytes': output.stat().st_size,
           'sources': {str(s.relative_to(repo)): digest(s) for s in sources},
           'samples': {s.name: digest(s) for s in samples.glob('*.mp4')}}

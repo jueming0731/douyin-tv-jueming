@@ -1,3 +1,14 @@
+# 2026-11-03 连续浏览与切换改进 0.3.0 验证
+
+- 新增连续切片目标与官网导航策略29项、标准OAuth模拟8项通过；原iframe32项、媒体库29项、帧门控21项、协调器48场景/1212断言继续通过。
+- 最终完整Media3构建通过：JDK17 release8、Android36资源链接、D8 min-api23与zipalign。源码哈希与构建报告逐项核对一致。
+- 未签名APK：`build/media3/tv-standalone-unsigned.apk`，3,211,213字节，SHA256 `1ad0eeb5d0412e8afec74e7bd367566741d544922bf074237ddff59889cdf6a6`。相对0.2的5,869,452字节减少2,658,239字节。1个DEX、无.so、无内置测试视频。需要测试片时使用 `--include-demo`。
+- 本轮没有生成或恢复签名密钥，未安装、未合并、未部署。没有Android运行/网页实际播放/电视性能结果。
+- 新增官网首页访问仍收到代理CONNECT403（curl56），与此前open.douyin.com接口阻塞一致；未尝试绕过。OAuth未配置批准应用，测试只用模拟响应，没有真实授权。
+- 最终日志 `/tmp/standalone-tests-v3.log`、`/tmp/standalone-build-v3.log`；OAuth针对最终回调校验更新另行重跑8项通过。实现、来源与最小阻塞见 [CONTINUATION.md](CONTINUATION.md)。
+
+以下为历史记录。
+
 # 2026-11-03 官方公开视频入口 0.2.0 验证
 
 从远端 `16a1b3cb2d73f589442cc752c6a3977cd1b1239a` 恢复，未复用旧环境未提交文件。

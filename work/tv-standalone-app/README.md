@@ -1,6 +1,10 @@
 # 决明电视：独立应用
 
-独立包名 `org.tv.douyin.standalone`，不需要原 Carplay.apk 或其签名密钥。当前交付是可构建的电视媒体应用（0.1曾测试签名；本轮0.2为未签名构建）；**不是已经接通登录、推荐和互动的完整抖音客户端**。原推荐数据依赖旧应用的 FeedApi、模型、账号与原缓存工厂，不能将那些反射类名当作独立应用可用的 API。
+独立包名 `org.tv.douyin.standalone`，不需要原 Carplay.apk 或其签名密钥。当前交付是可构建的电视媒体应用（0.1曾测试签名；本轮0.3为未签名构建）；**不是已经接通登录、推荐和互动的完整抖音客户端**。原推荐数据依赖旧应用的 FeedApi、模型、账号与原缓存工厂，不能将那些反射类名当作独立应用可用的 API。
+
+## 0.3.0 连续浏览与接入进度
+
+新增官网连续浏览试验入口，保留正常网页推荐/登录会话，与单作品iframe、原生Media3路径分开。修正快速连按的播放目标，默认移除测试素材以减小包体；提供开发机侧标准OAuth验证工具。**仍未接通原生个性化推荐服务，云端403阻止官网在线验收。** 详见 [实际复用调查、已实现内容与最小阻塞](CONTINUATION.md)。
 
 ## 官方公开视频（0.2.0）
 
@@ -31,7 +35,7 @@
 
 ## 构建
 
-需要JDK17、Android API36、build-tools36、Python、ffmpeg和锁定的Media3依赖。依赖沿用兄弟模块的官方 Maven 下载工具，校验 `media3-dependencies.json` 中 SHA256：
+需要JDK17、Android API36、build-tools36、Python和锁定的Media3依赖；仅 `--include-demo` 开发构建需要ffmpeg。依赖沿用兄弟模块的官方 Maven 下载工具，校验 `media3-dependencies.json` 中 SHA256：
 
 ```sh
 python3 work/tv-independent-player/tools/fetch-media3.py --help

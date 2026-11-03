@@ -37,6 +37,7 @@ public final class PlayerActivity extends Activity implements Factory, AsyncHost
     private boolean resumed, playing=true, focusHeld, focusAllowed=true, serialMode, external;
     private boolean dualDeclared, inputError;
     private int index, epoch;
+    private PlaybackSelection selection;
     private long bootDeadline, requestAt;
     private AudioManager.OnAudioFocusChangeListener focusListener;
     private void bindFocusListener() {
@@ -63,6 +64,7 @@ public final class PlayerActivity extends Activity implements Factory, AsyncHost
             // Bounded local file only; no network request on the UI thread.
             try{for(MediaEntry e:Library.load(this)){if(e.id.equals(getIntent().getStringExtra("id")))index=sources.size();sources.add(LocalSource.network(e));}serialMode=false;}catch(Exception invalid){sources.clear();}
         }
+        selection=new PlaybackSelection(sources.size(),index);
         if(audio==null||sources.isEmpty()){inputError=true;note("没有可播放的内容，请返回导入列表或选择视频");}
         if(!getSharedPreferences("settings",0).getBoolean("dual",true))serialMode=true;
     }
@@ -100,8 +102,8 @@ public final class PlayerActivity extends Activity implements Factory, AsyncHost
     private Item item(int n) { return new Item(sources.get(n).id,sources.get(n).remote!=null?"native-public-selected":external?"local-selected":"fixture-avc",epoch); }
     private int find(Item item) { for(int n=0;n<sources.size();n++)if(sources.get(n).id.equals(item.id))return n;return -1; }
     private void start(int target) {
-        if(!resumed||!shutdown())return;index=Math.max(0,Math.min(sources.size()-1,target));epoch++;
-        bindFocusListener();lastPrediction=null;
+        if(!resumed||sources.isEmpty()||!shutdown())return;index=Math.max(0,Math.min(sources.size()-1,target));epoch++;
+        selection.reset(index);bindFocusListener();lastPrediction=null;
         try{sources.get(index).requireFresh();}catch(java.io.IOException expired){note("地址已过期；请返回影库更新列表");return;}
         boot=new PlatformSlot(this,root,sources.get(index),null,this);slots.add(boot);
         boot.scene.bringToFront();status.bringToFront();bootDeadline=SystemClock.uptimeMillis()+8000;boot.prepare();note("正在准备视频");
@@ -172,7 +174,7 @@ public final class PlayerActivity extends Activity implements Factory, AsyncHost
         note("预热失败，已停用并行预热；后续使用单播放器");
     }
     @Override public void completed(PlatformSlot slot) {
-        if(coordinator!=null&&slot==foreground&&coordinator.ownsForeground(foregroundTicket)){if(getSharedPreferences("settings",0).getBoolean("autoplay",true)&&index+1<sources.size())navigate(1);else{playing=false;coordinator.setPlaying(false);note("播放结束 · 上下选择其他视频 · 返回影库");}}
+        if(coordinator!=null&&slot==foreground&&coordinator.ownsForeground(foregroundTicket)){if(selection.target()!=index)return;if(getSharedPreferences("settings",0).getBoolean("autoplay",true)&&index+1<sources.size())navigate(1);else{playing=false;coordinator.setPlaying(false);note("播放结束 · 上下选择其他视频 · 返回影库");}}
     }
     @Override public void revokeAudio() { for(PlatformSlot slot:slots)slot.audible(false); }
     @Override public void grantAudio(Ticket ticket,Player player) {
@@ -214,13 +216,13 @@ public final class PlayerActivity extends Activity implements Factory, AsyncHost
     }
     @Override public void fallback(Item target,boolean play,Failure reason) {
         int n=find(target),generation=epoch;serialMode=true;playing=play;
-        ui.post(()->{if(resumed&&epoch==generation&&n>=0)start(n);});
+        ui.post(()->{if(resumed&&epoch==generation&&n>=0&&selection.target()==n)start(n);});
     }
     @Override public void fatal(Failure reason) {
         serialMode=true;revokeAudio();note("播放器交接失败，已停止播放；返回后重新打开");
     }
     private void navigate(int direction) {
-        int target=index+direction;if(target<0||target>=sources.size()){note("已到列表边界");return;}
+        int target=selection.step(direction);if(target<0){note("已到列表边界");return;}
         requestAt=SystemClock.uptimeMillis();
         if(coordinator==null){start(target);return;}
         coordinator.request(item(target));
