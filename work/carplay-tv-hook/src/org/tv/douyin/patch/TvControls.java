@@ -149,6 +149,7 @@ public final class TvControls {
             public void quality(int value) { QualityPolicy.setQuality(activity, value); if(findPager(root())!=null)QualityPolicy.applyCurrentQuality(); }
             public boolean crop() { return PlaybackLayout.isCrop(activity); }
             public void crop(boolean enabled) { PlaybackLayout.setCrop(activity, enabled); }
+            public void independentPlayer() { if(!blocked()&&IndependentPlayerLaunch.open(activity,findPager(root())))closeBottom();else message("需已安装实验播放器及当前可用的公开补充源；原播放保留"); }
             public boolean pointer() { return pointer; }
             public void pointer(boolean enabled) { setPointer(enabled); }
             public boolean hasVideo() { return menuHasVideo; }

@@ -41,7 +41,7 @@ for name, size, frequency in [('landscape', '640x360', 440), ('portrait', '360x6
         '-movflags', '+faststart', samples / (name + '.mp4'))
 sources = sorted((home / 'src').rglob('*.java'))
 sources += sorted((home / ('backends/'+args.backend)).rglob('*.java'))
-sources += [repo / 'work/carplay-tv-hook/src/org/tv/douyin/patch/PlaybackHandoff.java']
+sources += [repo / ('work/carplay-tv-hook/src/org/tv/douyin/patch/'+name+'.java') for name in ('PlaybackHandoff','PublicPlaybackSource')]
 minimum = '23' if args.backend=='media3' else '21'
 manifest = home/'AndroidManifest.xml'
 jars = []
@@ -81,7 +81,7 @@ if args.backend=='media3':
                 run(args.build_tools/'aapt2','compile','--dir',res/'res','-o',compiled)
                 extra_resources += ['-R',compiled]
     text=manifest.read_text().replace('android:minSdkVersion="21"','android:minSdkVersion="23"')
-    text=text.replace('<!-- Local files only.', '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />\n    <uses-permission android:name="android.permission.WAKE_LOCK" />\n    <!-- Local files only.')
+    text=text.replace('<!-- Network permission is added only for the Media3 build. -->', '<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />\n    <uses-permission android:name="android.permission.WAKE_LOCK" />')
     manifest=build/'AndroidManifest.xml';manifest.write_text(text)
     (build/'generated').mkdir(exist_ok=True)
     run(args.build_tools/'aapt2','link','--auto-add-overlay','-I',args.android_jar,'--manifest',manifest,

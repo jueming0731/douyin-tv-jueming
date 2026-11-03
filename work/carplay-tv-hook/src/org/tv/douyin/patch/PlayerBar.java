@@ -20,6 +20,7 @@ public final class PlayerBar extends LinearLayout {
         default int mode(){return 0;} default void mode(int value){}
         default int quality(){return 0;} default void quality(int value){}
         default boolean crop(){return false;} default void crop(boolean value){}
+        default void independentPlayer(){}
         default boolean pointer(){return false;} default void pointer(boolean value){}
         default boolean hasVideo(){return true;}
         default boolean canAuthor(){return false;} default void author(){}
@@ -71,7 +72,7 @@ public final class PlayerBar extends LinearLayout {
         choiceGroup(second[0],"清晰度",new String[]{"最高可用","2K","1080P","720P","自动"},new State[]{()->actions.quality()==Integer.MAX_VALUE,()->actions.quality()==1440,()->actions.quality()==1080,()->actions.quality()==720,()->actions.quality()==0},new Runnable[]{()->actions.quality(Integer.MAX_VALUE),()->actions.quality(1440),()->actions.quality(1080),()->actions.quality(720),()->actions.quality(0)});
         second[1].setVisibility(GONE); // Five quality choices occupy one full-width row.
         LinearLayout[] third=detailRow();
-        choiceGroup(third[0],"辅助操作",new String[]{"遥控导航","光标"},new State[]{()->!actions.pointer(),actions::pointer},new Runnable[]{()->actions.pointer(false),()->actions.pointer(true)});
+        choiceGroup(third[0],"辅助操作",new String[]{"遥控导航","光标","独立播放实验"},new State[]{()->!actions.pointer(),actions::pointer,()->false},new Runnable[]{()->actions.pointer(false),()->actions.pointer(true),actions::independentPlayer});
         choiceGroup(third[1],"画面比例",new String[]{"完整画面","铺满裁切"},new State[]{()->!actions.crop(),actions::crop},new Runnable[]{()->actions.crop(false),()->actions.crop(true)});
         hint=TvTheme.text(activity,"方向键选择  ·  确定应用  ·  菜单 / 返回关闭",17,TvTheme.MUTED);hint.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);hint.setPadding(0,0,px(10),0);shell.addView(hint,new LayoutParams(-1,px(20)));
         progressTime=TvTheme.text(activity,"",20,TvTheme.TEXT);progressTime.setGravity(Gravity.RIGHT);progressTime.setPadding(0,px(2),px(12),px(7));shell.addView(progressTime,new LayoutParams(-1,px(32)));

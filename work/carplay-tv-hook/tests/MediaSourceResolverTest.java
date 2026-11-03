@@ -379,7 +379,27 @@ public final class MediaSourceResolverTest {
   MediaSourceResolver.invalidateWindow();o.stopped=false;o.active=new f.b.a.a.a.q0.h.d(new o.Player());visibleWindowCall(pager);eq(field("currentReady"),false,"replaced decoder cannot inherit prior rendered eligibility");
   MediaSourceResolver.invalidateWindow();o.active=new f.b.a.a.a.q0.h.d(o.player);QualityPolicy.onPlaybackStarted(a);visibleWindowCall(pager);eq(field("currentReady"),false,"same Video newly prepared still waits for its own first frame");
  }
+ static void independentPublicWindow()throws Exception{
+  reset();allowHardware();QualityPolicy.setQuality(null,QualityPolicy.MAX);
+  Video a=video(576),b=video(576),c=video(576);Aweme first=new Aweme("1111",a),second=new Aweme("1112",b),third=new Aweme("1113",c);
+  o.b=first;androidx.viewpager2.widget.ViewPager2 pager=new androidx.viewpager2.widget.ViewPager2();f.b.a.a.a.d.g.n adapter=new f.b.a.a.a.d.g.n(pager,first,second,third);pager.adapter=adapter;
+  eq(MediaSourceResolver.publicPlaybackWindow(pager).size(),0,"native credential context is never exported as public");
+  bb.x.responder=request->payload(requested(request),1080);visibleWindowCall(pager);idle();Handler.drain();
+  int requests=bb.x.requests.size();List<PublicPlaybackSource> rows=MediaSourceResolver.publicPlaybackWindow(pager);
+  eq(rows.size(),3,"exports current and actual contiguous next two public sources");eq(rows.get(0).id,"1111","current identity retained");eq(rows.get(1).id,"1112","native order retained");
+  eq(rows.get(0).urls.get(0),"https://cdn.example.test/ordinary.mp4?signature=unchanged","exact server URL retained");
+  eq(rows.get(0).expiresSeconds,4102444800L,"server expiry retained");eq(rows.get(0).knownAvc(),true,"actual representation capability data retained");
+  eq(bb.x.requests.size(),requests,"snapshot does not invent or call a new API");
+  second.privateStatus=1;eq(MediaSourceResolver.publicPlaybackWindow(pager).size(),1,"restricted next row ends contiguous export");second.privateStatus=0;
+  first.privateStatus=1;eq(MediaSourceResolver.publicPlaybackWindow(pager).size(),0,"restricted foreground rejected");first.privateStatus=0;
+  pager.index=1;eq(MediaSourceResolver.publicPlaybackWindow(pager).size(),0,"pager and current native identity must agree");pager.index=0;
+  android.os.Looper.main=false;try{eq(MediaSourceResolver.publicPlaybackWindow(pager).size(),0,"no UI inspection from worker");}finally{android.os.Looper.main=true;}
+  Video cached=(Video)MediaSourceResolver.cachedVideo(a);cached.cdnUrlExpired=0;
+  eq(MediaSourceResolver.publicPlaybackWindow(pager).size(),0,"unknown expiry cannot leave native refresh owner");cached.cdnUrlExpired=1;
+  eq(MediaSourceResolver.publicPlaybackWindow(pager).size(),0,"expired public source not exported");
+ }
  public static void main(String[] args)throws Exception{
+  if(args.length>0&&"independent-public".equals(args[0])){independentPublicWindow();System.out.println("Native public selection: "+checks+" checks passed (fixtures only)");return;}
   if(args.length>0&&"tv66-source".equals(args[0])){expiryAndProvenance();sourceRefresh();futureReadiness();System.out.println("Source recovery: "+checks+" checks passed");return;}
   if(args.length>0&&"tv65-return".equals(args[0])){retainedVisiblePlayback();System.out.println("Retained visible playback: "+checks+" checks passed");return;}
   if(args.length>0&&"tv65-window".equals(args[0])){restoredVisibleWindow();visibleWindowBoundaries();System.out.println("Visible source window: "+checks+" checks passed");return;}

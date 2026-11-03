@@ -19,9 +19,10 @@ import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.List;
 import org.tv.douyin.patch.PlaybackHandoff;
+import org.tv.douyin.patch.PublicPlaybackSource;
 import org.tv.douyin.patch.PlaybackHandoff.*;
 
-/** Standalone real-media experiment, no car APK classes, network URLs or credentials. */
+/** Standalone real-media experiment, no car APK classes or account credentials. */
 public final class PlayerActivity extends Activity implements Factory, AsyncHost, PlatformSlot.Listener {
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final List<LocalSource> sources=new ArrayList<>();
@@ -34,7 +35,7 @@ public final class PlayerActivity extends Activity implements Factory, AsyncHost
     private Ticket foregroundTicket;
     private Item lastPrediction;
     private boolean resumed, playing=true, focusHeld, focusAllowed=true, serialMode, external;
-    private boolean dualDeclared;
+    private boolean dualDeclared, inputError;
     private int index, epoch;
     private long bootDeadline, requestAt;
     private AudioManager.OnAudioFocusChangeListener focusListener;
@@ -54,8 +55,48 @@ public final class PlayerActivity extends Activity implements Factory, AsyncHost
         status=new TextView(this);status.setTextColor(0xffffffff);status.setTextSize(18);status.setPadding(30,16,30,16);
         status.setBackgroundColor(0xaa101218);FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);root.addView(status,lp);
         sources.add(LocalSource.asset("samples/landscape.mp4"));sources.add(LocalSource.asset("samples/portrait.mp4"));sources.add(LocalSource.asset("samples/landscape2.mp4"));
+        acceptNativeSelection();
     }
-    @Override protected void onResume() { super.onResume();resumed=true;focusAllowed=true;start(index);ui.post(tick); }
+    private void acceptNativeSelection(){
+        if(!"org.tv.douyin.playerlab.PUBLIC_SELECTION".equals(getIntent().getAction()))return;
+        try{
+            if(!EngineFactory.supportsNetwork())throw new IllegalArgumentException();
+            ArrayList<Bundle> rows=getIntent().getParcelableArrayListExtra("sources");
+            if(rows==null||rows.isEmpty()||rows.size()>3)throw new IllegalArgumentException();
+            ArrayList<LocalSource> selected=new ArrayList<>();java.util.HashSet<String> ids=new java.util.HashSet<>();
+            for(Bundle row:rows){
+                PublicPlaybackSource source=new PublicPlaybackSource(row.getString("id"),row.getStringArrayList("urls"),row.getLong("expires"),
+                    row.getString("mime"),row.getInt("width"),row.getInt("height"),row.getInt("fps"));
+                if(source.expired(System.currentTimeMillis()/1000L)||!ids.add(source.id))throw new IllegalArgumentException();
+                selected.add(LocalSource.network(source));
+            }
+            sources.clear();sources.addAll(selected);serialMode=false;playing=!getIntent().getBooleanExtra("paused",false);
+            // Do not retain signed URLs in the Activity's launch Intent across recreation.
+            getIntent().removeExtra("sources");
+        }catch(RuntimeException invalid){inputError=true;note("公开源不可用或已过期；请返回原应用重新选源，并使用 Media3 实验版");}
+    }
+    private boolean canPair(int a,int b){
+        if(a<0||b<0||a>=sources.size()||b>=sources.size())return false;
+        PublicPlaybackSource x=sources.get(a).remote,y=sources.get(b).remote;
+        if(x==null||y==null)return x==null&&y==null&&dualDeclared&&!external;
+        if(Build.VERSION.SDK_INT<23||!x.knownAvc()||!y.knownAvc()||x.expired(System.currentTimeMillis()/1000L)||y.expired(System.currentTimeMillis()/1000L))return false;
+        try{for(MediaCodecInfo codec:new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()){
+            String name=codec.getName().toLowerCase(java.util.Locale.ROOT);
+            if(codec.isEncoder()||name.startsWith("omx.google.")||name.startsWith("c2.android.")||Build.VERSION.SDK_INT>=29&&(!codec.isHardwareAccelerated()||codec.isSoftwareOnly()))continue;
+            for(String type:codec.getSupportedTypes())if("video/avc".equals(type)){
+                MediaCodecInfo.CodecCapabilities c=codec.getCapabilitiesForType(type);
+                if(c.getMaxSupportedInstances()>=2&&c.getVideoCapabilities().areSizeAndRateSupported(x.width,x.height,x.fps)
+                    &&c.getVideoCapabilities().areSizeAndRateSupported(y.width,y.height,y.fps))return true;
+            }
+        }}catch(RuntimeException unavailable){}return false;
+    }
+    private boolean retryPublic(PlatformSlot slot){
+        if(slot.source.remote==null||slot!=boot&&slot!=foreground)return false;
+        LocalSource next=slot.source.nextCandidate();
+        if(next==null||next.remote.expired(System.currentTimeMillis()/1000L))return false;
+        sources.set(index,next);serialMode=true;start(index);return true;
+    }
+    @Override protected void onResume() { super.onResume();resumed=true;focusAllowed=true;if(!inputError)start(index);ui.post(tick); }
     @Override protected void onPause() { resumed=false;epoch++;ui.removeCallbacksAndMessages(null);shutdown();super.onPause(); }
     private boolean shutdown() {
         if(coordinator!=null){coordinator.close();coordinator=null;}
@@ -65,30 +106,31 @@ public final class PlayerActivity extends Activity implements Factory, AsyncHost
         if(focusListener!=null)audio.abandonAudioFocus(focusListener);focusHeld=false;
         return released;
     }
-    private Item item(int n) { return new Item(sources.get(n).id,external?"local-selected":"fixture-avc",epoch); }
+    private Item item(int n) { return new Item(sources.get(n).id,sources.get(n).remote!=null?"native-public-selected":external?"local-selected":"fixture-avc",epoch); }
     private int find(Item item) { for(int n=0;n<sources.size();n++)if(sources.get(n).id.equals(item.id))return n;return -1; }
     private void start(int target) {
         if(!resumed||!shutdown())return;index=Math.max(0,Math.min(sources.size()-1,target));epoch++;
         bindFocusListener();lastPrediction=null;
+        try{sources.get(index).requireFresh();}catch(java.io.IOException expired){note("地址已过期；请返回原应用重新选源");return;}
         boot=new PlatformSlot(this,root,sources.get(index),null,this);slots.add(boot);
         boot.scene.bringToFront();status.bringToFront();bootDeadline=SystemClock.uptimeMillis()+8000;boot.prepare();note("正在准备视频");
     }
     private final Runnable tick=new Runnable(){public void run(){
         if(!resumed)return;
-        if(boot!=null&&SystemClock.uptimeMillis()>bootDeadline){PlatformSlot timed=boot;boot=null;dispose(timed);note("视频准备超时，可按上下切换");}
+        if(boot!=null&&SystemClock.uptimeMillis()>bootDeadline){PlatformSlot timed=boot;if(!retryPublic(timed)){boot=null;dispose(timed);note("视频准备超时；可切下一条或返回原应用重新选源");}}
         if(coordinator!=null){
             coordinator.tick();
             if(coordinator.state()==State.ACTIVE&&playing&&focusAllowed&&focusHeld&&!serialMode&&!external&&index+1<sources.size()){
                 Item next=item(index+1);
                 // A timed-out prediction must not create another decoder every tick cycle.
                 // Explicit navigation still uses the coordinator's normal bounded fallback.
-                if(!next.equals(lastPrediction)){lastPrediction=next;coordinator.prewarm(next);}
+                if(!next.equals(lastPrediction)){lastPrediction=next;if(canPair(index,index+1))coordinator.prewarm(next);}
             }
         }
         ui.postDelayed(this,50);
     }};
     @Override public boolean supports(Item current,Item next) {
-        return resumed&&!serialMode&&!external&&current.revision==epoch&&next.revision==epoch&&find(next)>=0&&dualDeclared;
+        return resumed&&!serialMode&&!external&&current.revision==epoch&&next.revision==epoch&&find(next)>=0&&canPair(find(current),find(next));
     }
     /** Declaration is a conservative eligibility check, NOT proof of successful concurrent decode. */
     private static boolean declaredDualAvc() {
@@ -115,6 +157,7 @@ public final class PlayerActivity extends Activity implements Factory, AsyncHost
     }
     @Override public void ready(PlatformSlot slot,long frame) {
         if(!resumed||!slots.contains(slot)||slot.released())return;
+        try{slot.source.requireFresh();}catch(java.io.IOException expired){failed(slot);return;}
         if(slot==boot){
             boot=null;foreground=slot;
             coordinator=new PlaybackHandoff(this,this,SystemClock::uptimeMillis,500,250);
@@ -129,7 +172,8 @@ public final class PlayerActivity extends Activity implements Factory, AsyncHost
     }
     @Override public void failed(PlatformSlot slot) {
         if(!resumed||!slots.contains(slot))return;
-        if(slot==boot){boot=null;dispose(slot);note("当前文件无法播放，可按上下切换或菜单选择文件");return;}
+        if(retryPublic(slot))return;
+        if(slot==boot){boot=null;dispose(slot);note("当前源无法播放；可切下一条或返回原应用重新选源");return;}
         serialMode=true; // one failed concurrent attempt disables prewarming for this Activity session
         if(coordinator!=null)coordinator.unavailable(slot.ticket!=null?slot.ticket:foregroundTicket,Failure.RESOURCE_LIMIT);
         note("预热失败，已停用并行预热；后续使用单播放器");
@@ -150,7 +194,7 @@ public final class PlayerActivity extends Activity implements Factory, AsyncHost
     @Override public void present(Ticket ticket,Player player,Object background) {
         foreground=(PlatformSlot)player;foregroundTicket=ticket;index=find(ticket.item);
         foreground.scene.bringToFront();status.bringToFront();
-        note("第 "+(index+1)+" / "+sources.size()+" 条 · "+(serialMode||external?"单播放器":"双播放器实验")
+        note("第 "+(index+1)+" / "+sources.size()+" 条 · "+(sources.get(index).remote!=null?"公开源实验":serialMode||external?"单播放器":"双播放器实验")
                 +"\n上下切片 · 确定暂停 · 左右10秒 · 菜单选择本地文件");
     }
     @Override public void presentAsync(Receipt receipt,Ticket ticket,Player player,Object background) {
@@ -205,7 +249,7 @@ public final class PlayerActivity extends Activity implements Factory, AsyncHost
         try{if(data.getClipData()!=null){for(int n=0;n<Math.min(32,data.getClipData().getItemCount());n++)selected.add(LocalSource.selected(data.getClipData().getItemAt(n).getUri(),n));}
             else if(data.getData()!=null)selected.add(LocalSource.selected(data.getData(),0));}
         catch(IllegalArgumentException bad){note("只支持主动选择的本地内容文件");return;}
-        if(!selected.isEmpty()){sources.clear();sources.addAll(selected);index=0;external=true;}
+        if(!selected.isEmpty()){inputError=false;sources.clear();sources.addAll(selected);index=0;external=true;}
     }
     private void note(String message){status.setText(message);status.bringToFront();}
     private void pruneReleased(){for(java.util.Iterator<PlatformSlot> i=slots.iterator();i.hasNext();)if(i.next().released())i.remove();}

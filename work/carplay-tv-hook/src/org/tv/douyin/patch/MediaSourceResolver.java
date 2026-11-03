@@ -229,6 +229,40 @@ public final class MediaSourceResolver {
         return Math.min(value.selected.width,value.selected.height)==target;
     }
 
+    /** Snapshot current and contiguous next native rows; no new feed, network request or account export. */
+    static List<PublicPlaybackSource> publicPlaybackWindow(Object pager)throws ReflectiveOperationException {
+        ArrayList<PublicPlaybackSource> result=new ArrayList<>();
+        try {
+            if(Looper.myLooper()!=Looper.getMainLooper()||!"androidx.viewpager2.widget.ViewPager2".equals(pager.getClass().getName()))return result;
+            Object adapter=invoke(pager,"getAdapter");Class<?> type=Class.forName("f.b.a.a.a.d.g.n");
+            if(adapter==null||!type.isInstance(adapter)||type.getField("b").get(adapter)!=pager)return result;
+            Object raw=type.getField("a").get(adapter);if(!(raw instanceof List))return result;
+            List<?> rows=(List<?>)raw;int index=((Number)invoke(pager,"getCurrentItem")).intValue();
+            Object current=Class.forName("f.b.a.a.a.q0.e.o").getField("b").get(null);
+            if(index<0||index>=rows.size()||rows.get(index)!=current)return result;
+            for(int n=index;n<rows.size()&&result.size()<3;n++){
+                Object aweme=rows.get(n);if(restricted(aweme))break;
+                Object video=invoke(aweme,"getVideo"),address=QualityPolicy.selectAddress(video);
+                // Provenance comes from the existing resolver, never from URI shape or a caller flag.
+                if(address==null||!QualityPolicy.isSupplementAddress(address)||!"URL_MP4".equals(String.valueOf(invoke(address,"getSourceType"))))break;
+                long expires=address.getClass().getField("cdnUrlExpired").getLong(address);
+                if(expires<=System.currentTimeMillis()/1000L)break;
+                Object list=invoke(address,"getUrlList");if(!(list instanceof List))break;
+                ArrayList<String> urls=new ArrayList<>();for(Object value:(List<?>)list){
+                    if(value instanceof String&&!urls.contains(value))try{
+                        new PublicPlaybackSource(String.valueOf(invoke(aweme,"getAid")),java.util.Collections.singletonList((String)value),expires,"",0,0,0);
+                        urls.add((String)value);
+                    }catch(IllegalArgumentException notDirect){}if(urls.size()==2)break;
+                }
+                if(urls.isEmpty())break;
+                QualityPolicy.SelectionDiagnostics d=QualityPolicy.diagnosticsFor(video);QualityPolicy.SourceInfo info=d==null?null:d.selected;
+                result.add(new PublicPlaybackSource(String.valueOf(invoke(aweme,"getAid")),urls,expires,
+                    info==null?"":info.hevc?"video/hevc":"video/avc",info==null?0:info.width,info==null?0:info.height,info==null?0:info.fps));
+            }
+        }catch(Exception unavailable){/* An incomplete candidate ends the contiguous window. */}
+        return result;
+    }
+
     /** Registration only: no network work, mutation, filtering, or reordering of the original feed. */
     public static void registerFeed(List<?> awemes){
         if(awemes==null)return;ArrayList<Original> batch=new ArrayList<>();

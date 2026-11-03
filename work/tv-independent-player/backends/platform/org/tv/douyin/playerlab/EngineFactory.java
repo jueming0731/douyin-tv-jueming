@@ -6,6 +6,7 @@ import android.media.MediaPlayer;
 import android.view.Surface;
 
 final class EngineFactory {
+    static boolean supportsNetwork(){return false;}
     static PlayerEngine create(){return new PlatformEngine();}
     static String name(){return "MediaPlayer";}
     private static final class PlatformEngine implements PlayerEngine {

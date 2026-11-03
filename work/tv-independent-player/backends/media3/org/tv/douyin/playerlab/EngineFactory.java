@@ -19,6 +19,7 @@ import java.util.List;
 
 /** Official Media3 platform-codec backend; no software extension, URL rewriting or native APK code. */
 final class EngineFactory {
+    static boolean supportsNetwork(){return true;}
     static PlayerEngine create(){return new Media3Engine();}
     static String name(){return "Media3-1.11.1";}
     private static final class Media3Engine implements PlayerEngine {
@@ -34,7 +35,14 @@ final class EngineFactory {
                 for(MediaCodecInfo codec:available)if(codec.hardwareAccelerated&&!codec.softwareOnly)hardware.add(codec);
                 return hardware; // Unsupported hardware fails explicitly; never conceal CPU decode as HW success.
             });
-            player=new ExoPlayer.Builder(context,renderers).build();
+            androidx.media3.datasource.DefaultHttpDataSource.Factory http=new androidx.media3.datasource.DefaultHttpDataSource.Factory()
+                .setConnectTimeoutMs(4000).setReadTimeoutMs(4000).setAllowCrossProtocolRedirects(false)
+                .setUserAgent("NativeTV/0.1 (Android; personal media client)")
+                .setDefaultRequestProperties(java.util.Collections.singletonMap("Referer","https://www.douyin.com/"));
+            androidx.media3.datasource.DataSource.Factory data=new androidx.media3.datasource.ResolvingDataSource.Factory(
+                new androidx.media3.datasource.DefaultDataSource.Factory(context,http),spec->{source.requireFresh();return spec;});
+            player=new ExoPlayer.Builder(context,renderers)
+                .setMediaSourceFactory(new androidx.media3.exoplayer.source.DefaultMediaSourceFactory(data)).build();
             player.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),false);
             player.setVolume(0);player.setVideoSurface(surface);
             player.addListener(new Player.Listener(){
