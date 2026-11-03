@@ -27,7 +27,7 @@ from pathlib import Path
 project=Path(sys.argv[1])
 Path(sys.argv[2]).write_text(json.dumps({str(p.relative_to(project)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted((project/'src').rglob('*.java'))}))
 PYSNAPSHOT
-javac --release 8 -classpath "$SDK/platforms/android-34/android.jar" -d "$BUILD_DIR/classes" "$PROJECT"/src/org/tv/douyin/patch/*.java
+javac -encoding UTF-8 --release 8 -classpath "$SDK/platforms/android-34/android.jar" -d "$BUILD_DIR/classes" "$PROJECT"/src/org/tv/douyin/patch/*.java
 jar cf "$BUILD_DIR/hook.jar" -C "$BUILD_DIR/classes" .
 "$TOOLS/d8" --lib "$SDK/platforms/android-34/android.jar" --min-api 21 --output "$BUILD_DIR/dex" "$BUILD_DIR/hook.jar"
 java -jar "$APKTOOL_JAR" b -f "$ROOT/work/carplay-tv-patch" -o "$BUILD_DIR/rebuilt-final.apk"

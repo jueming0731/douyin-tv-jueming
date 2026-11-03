@@ -78,9 +78,24 @@ public final class QualityPolicy {
             finally{synchronized(snapshotLock){if(snapshotRequest==this)snapshotRequest=null;}}
         }
     }
+    /** In-process dual playback owns the visible feed item; native controls stay untouched otherwise. */
+    interface PlaybackDelegate {
+        boolean owns();
+        PlaybackSnapshot snapshot();
+        boolean paused();
+        boolean toggle();
+        boolean seekBy(int deltaMs);
+        boolean seekTo(int millis);
+        boolean reloadQuality();
+        String technicalInfo();
+    }
+    static volatile PlaybackDelegate delegate;
+    private static PlaybackDelegate owner(){PlaybackDelegate d=delegate;try{return d!=null&&d.owns()?d:null;}catch(RuntimeException ignored){return null;}}
+    static boolean consumePendingPause(Object aweme){try{String expected=pendingPauseAid;if(expected!=null&&expected.equals(String.valueOf(call(aweme,"getAid")))){pendingPauseAid=null;return true;}}catch(Exception ignored){}return false;}
     /** At most one pending sample on the EXISTING native player Handler, on demand at most 4 Hz.
      * No polling thread/timer, synthetic progress, blocking wrapper call or paused-state shortcut. */
     public static PlaybackSnapshot playbackSnapshot(){
+        PlaybackDelegate inline=owner();if(inline!=null)return inline.snapshot();
         synchronized(snapshotLock){
             try{
                 Object video=playingVideo.get(),owner=playingDecoder.get();long session=playbackSession;
@@ -105,6 +120,7 @@ public final class QualityPolicy {
     /** Visibility never triggers a source restart; late supplements are only for future starts. */
     public static void setSourceUpgradeVisible(boolean visible){sourceUpgradeVisible=visible;}
     public static String technicalInfo(){
+        PlaybackDelegate inline=owner();if(inline!=null)return inline.technicalInfo();
         SelectionDiagnostics value=currentDiagnostics();SourceInfo source=value==null?null:value.selected;
         String size=decodedWidth>0&&decodedHeight>0?decodedWidth+"×"+decodedHeight:"—";
         String fps=source!=null&&source.fps>0?source.fps+" fps":"— fps";
@@ -553,10 +569,10 @@ public final class QualityPolicy {
             }
         }catch(Exception unavailable){log("seek unavailable",unavailable);return Boolean.FALSE;}
     }
-    public static boolean seekBy(int deltaMs){Boolean queued=seekOnNativeThread(false,deltaMs);return queued!=null?queued:seekTo((int)Math.max(0,Math.min((long)Integer.MAX_VALUE,(long)position()+deltaMs)));}
-    public static boolean seekTo(int millis){Boolean queued=seekOnNativeThread(true,millis);if(queued!=null)return queued;try{int duration=duration();int target=Math.max(0,duration>0?Math.min(duration,millis):millis);Object player=activePlayer();if(player==null)return false;player.getClass().getMethod("seekTo",int.class).invoke(player,target);return true;}catch(Throwable error){log("seek unavailable",error);return false;}}
-    public static boolean isPaused(){if(MediaSourceResolver.hasPendingPlay())return MediaSourceResolver.pendingPaused();try{Class<?> c=Class.forName(MANAGER);return Boolean.TRUE.equals(c.getMethod("j").invoke(c.getField("p").get(null)));}catch(Throwable ignored){return false;}}
-    public static boolean togglePlayback(){if(MediaSourceResolver.togglePendingPlayback())return true;try{Class<?> c=Class.forName(MANAGER);Object aweme=c.getField("b").get(null);if(aweme==null)return false;Object manager=c.getField("p").get(null);pendingPauseAid=null;c.getMethod("c",aweme.getClass(),int.class).invoke(manager,aweme,position());return true;}catch(Throwable error){log("play toggle unavailable",error);return false;}}
+    public static boolean seekBy(int deltaMs){PlaybackDelegate inline=owner();if(inline!=null)return inline.seekBy(deltaMs);Boolean queued=seekOnNativeThread(false,deltaMs);return queued!=null?queued:seekTo((int)Math.max(0,Math.min((long)Integer.MAX_VALUE,(long)position()+deltaMs)));}
+    public static boolean seekTo(int millis){PlaybackDelegate inline=owner();if(inline!=null)return inline.seekTo(millis);Boolean queued=seekOnNativeThread(true,millis);if(queued!=null)return queued;try{int duration=duration();int target=Math.max(0,duration>0?Math.min(duration,millis):millis);Object player=activePlayer();if(player==null)return false;player.getClass().getMethod("seekTo",int.class).invoke(player,target);return true;}catch(Throwable error){log("seek unavailable",error);return false;}}
+    public static boolean isPaused(){PlaybackDelegate inline=owner();if(inline!=null)return inline.paused();if(MediaSourceResolver.hasPendingPlay())return MediaSourceResolver.pendingPaused();try{Class<?> c=Class.forName(MANAGER);return Boolean.TRUE.equals(c.getMethod("j").invoke(c.getField("p").get(null)));}catch(Throwable ignored){return false;}}
+    public static boolean togglePlayback(){PlaybackDelegate inline=owner();if(inline!=null)return inline.toggle();if(MediaSourceResolver.togglePendingPlayback())return true;try{Class<?> c=Class.forName(MANAGER);Object aweme=c.getField("b").get(null);if(aweme==null)return false;Object manager=c.getField("p").get(null);pendingPauseAid=null;c.getMethod("c",aweme.getClass(),int.class).invoke(manager,aweme,position());return true;}catch(Throwable error){log("play toggle unavailable",error);return false;}}
     /** Call on the UI thread after setQuality. Native Playing/Paused must Stop before accepting Play. */
     private static void clearAutomaticSelection(Object aweme)throws Exception{
         Object video=call(aweme,"getVideo");if(video==null)return;
@@ -564,6 +580,7 @@ public final class QualityPolicy {
         synchronized(videoDiagnostics){SelectionDiagnostics old=videoDiagnostics.get(video);if(old!=null)videoDiagnostics.put(video,new SelectionDiagnostics(AUTO,old.returnedCount,old.supportedCount,old.rejectedCodec,old.rejectedAddress,old.rejectedCapability,old.maxReturnedAvc,old.maxReturnedHevc,old.maxSupportedAvc,old.maxSupportedHevc,null,old.actual,"original_auto",old.session));}
     }
     public static boolean applyCurrentQuality(){
+        PlaybackDelegate inline=owner();if(inline!=null)return inline.reloadQuality();
         if(MediaSourceResolver.hasPendingPlay())return true; // queued initial Play will select the newly chosen target
         try{if(Looper.myLooper()!=Looper.getMainLooper())return false;Class<?> c=Class.forName(MANAGER);Object manager=c.getField("p").get(null),aweme=c.getField("b").get(null);if(aweme==null)return false;
             boolean paused=isPaused();String aid=String.valueOf(call(aweme,"getAid"));pendingPauseAid=paused?aid:null;

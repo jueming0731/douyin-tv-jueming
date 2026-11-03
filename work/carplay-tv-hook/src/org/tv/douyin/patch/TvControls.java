@@ -56,6 +56,7 @@ public final class TvControls {
         navigation = new NavigationController(activity);
     }
     public static void install(Activity activity) {
+        InlineDualPlayer.install(activity);
         if (active != null && active.activity == activity) return;
         if (active != null) active.suspend();
         java.lang.ref.WeakReference<TvControls> reference=controllers.get(activity);TvControls existing=reference==null?null:reference.get();
@@ -71,11 +72,16 @@ public final class TvControls {
         if(controller==null&&active!=null&&active.activity==activity)controller=active;
         if(controller!=null)controller.close();if(active!=null&&active.activity==activity)active=null;
     }
+    /** The visible short-video feed pager of this Activity, or null on grids/live/other pages. */
+    static View feedPager(Activity activity) {
+        if (active == null || active.activity != activity || active.closed || active.suspended) return null;
+        return active.findPager(active.root());
+    }
     public static boolean key(Activity activity, KeyEvent event) { return active != null && active.activity == activity && active.handle(event); }
     private int px(int value) { return Math.max(1, Math.round(value * activity.getResources().getDisplayMetrics().widthPixels / 1920f)); }
     private FrameLayout root() { return activity.findViewById(android.R.id.content); }
     private void close() {
-        NativeExoSession.closeForHost(activity);
+        InlineDualPlayer.release(activity);
         boolean current=active==this;closed = true; cancelCommentReturn();
         if(current){QualityPolicy.setSourceUpgradeVisible(false);MediaSourceResolver.invalidateWindow();MediaSourceResolver.cancelPendingPlay();}
         ui.removeCallbacksAndMessages(null);
@@ -99,7 +105,6 @@ public final class TvControls {
     }
     /** Keep adapted background pages intact while a native child Activity is on top. */
     private void suspend(){
-        NativeExoSession.closeForHost(activity);
         suspended=true;cancelCommentReturn();ui.removeCallbacksAndMessages(null);
         QualityPolicy.setSourceUpgradeVisible(false);MediaSourceResolver.invalidateWindow();MediaSourceResolver.cancelPendingPlay();
         if(authorContent!=null)authorContent.pause();
@@ -151,7 +156,8 @@ public final class TvControls {
             public void quality(int value) { QualityPolicy.setQuality(activity, value); if(findPager(root())!=null)QualityPolicy.applyCurrentQuality(); }
             public boolean crop() { return PlaybackLayout.isCrop(activity); }
             public void crop(boolean enabled) { PlaybackLayout.setCrop(activity, enabled); }
-            public void independentPlayer() { if(!blocked()&&NativeExoSession.open(activity,findPager(root())))closeBottom();else message("当前原生源或播放器不支持同进程实验；保留原播放"); }
+            public boolean dualPlayer() { return InlineDualPlayer.isEnabled(activity); }
+            public void dualPlayer(boolean enabled) { InlineDualPlayer.setEnabled(activity, enabled); message(enabled?"已开启双播放器：下一条提前解码，切换无黑场":"已切回原版单播放器"); }
             public boolean pointer() { return pointer; }
             public void pointer(boolean enabled) { setPointer(enabled); }
             public boolean hasVideo() { return menuHasVideo; }
@@ -185,7 +191,7 @@ public final class TvControls {
             interactionChanged();
         });
         observer = () -> {
-            if (closed || suspended || applying || NativeExoSession.owns(activity)) return;
+            if (closed || suspended || applying) return;
             boolean blocked = blocked();
             refreshContent();
             if (fullscreen) applyFullscreen();
@@ -224,7 +230,6 @@ public final class TvControls {
     private final Runnable tick = new Runnable() {
         public void run() {
             if (closed || suspended) return;
-            if(NativeExoSession.owns(activity)){ui.postDelayed(this,500);return;}
             boolean blocked=blocked();
             if(exitReturning&&!blocked)ui.post(restoreAfterExit);
             refreshContent();pruneHidden();
@@ -262,7 +267,7 @@ public final class TvControls {
     }
     /** Focus/modal recovery must not depend on another key or restart navigation's idle deadline. */
     private void syncInteractionBlock(){
-        boolean active=NativeExoSession.owns(activity)||menuOpen()||navigation.isActive()||readingComments()||commentReturning||confirmingExit()
+        boolean active=menuOpen()||navigation.isActive()||readingComments()||commentReturning||confirmingExit()
             ||(followContent!=null&&followContent.isActive())||ModalNavigation.hasContent(activity)
             ||HistoryContent.isShowing(activity)||blocked();
         if(active!=interactionBlocked){interactionBlocked=active;AutoAdvance.setInteractionBlocked(active);}
@@ -406,7 +411,8 @@ public final class TvControls {
             if (next < 0 || next >= count) { message(next < 0 ? "已经是第一条" : "正在等待下一批推荐"); return; }
             long sequence=++switchSequence,started=SystemClock.uptimeMillis();
             Log.i("CarplayTV","remoteSwitch=begin seq="+sequence+" from="+now+" to="+next+" eventAgeMs="+Math.max(0,started-eventTime));
-            if (!TransitionPolicy.movePager(pager, next)) throw new IllegalStateException("native pager unavailable");
+            // Dual playback already decoded the next row behind the pager: switch instantly, no slide.
+            if (!TransitionPolicy.movePager(pager, next, !InlineDualPlayer.owns(activity))) throw new IllegalStateException("native pager unavailable");
             // The native bind and parent-layout listeners fit the new surface at its actual size.
             // A delayed whole-pool refit here would run only for manual switches during first-frame handoff.
             Log.i("CarplayTV", "page=" + next + " total=" + count + " animated=true");

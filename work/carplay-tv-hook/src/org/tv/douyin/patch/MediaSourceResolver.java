@@ -116,8 +116,25 @@ public final class MediaSourceResolver {
         synchronized(ACCOUNT_SCOPE_LOCK){if(!Objects.equals(identity,readinessAccount)){readinessAccount=identity;readinessEpoch.incrementAndGet();}return identity!=null;}
     }
 
-    /** Short async gate before native w(): original Play executes once, never again after its first frame. */
+    /** In-process playback that may replace native w() after the original gate allows a start. */
+    interface PlayInterceptor {
+        /** A prepared next item may bypass the supplemental-source wait; its source is already selected. */
+        boolean prepared(Object aweme);
+        boolean intercept(Object manager,Object aweme,int position,String attach,float speed);
+        void nativeStop(String attach,String id);
+    }
+    static volatile PlayInterceptor playInterceptor;
+    static long currentReadinessScope(){observeReadinessAccount();return readinessEpoch.get();}
     public static boolean beforePlay(Object manager,Object aweme,int position,String attach,float speed){
+        PlayInterceptor interceptor=playInterceptor;
+        try{if(interceptor!=null&&interceptor.prepared(aweme)){cancelPendingPlay();if(interceptor.intercept(manager,aweme,position,attach,speed))return true;}}
+        catch(RuntimeException unavailable){/* original gate below */}
+        if(gatePlay(manager,aweme,position,attach,speed))return true;
+        try{return interceptor!=null&&interceptor.intercept(manager,aweme,position,attach,speed);}
+        catch(RuntimeException unavailable){return false;}
+    }
+    /** Short async gate before native w(): original Play executes once, never again after its first frame. */
+    private static boolean gatePlay(Object manager,Object aweme,int position,String attach,float speed){
         if(Boolean.TRUE.equals(nativeReplay.get()))return false;
         NativeRequestGuard.onPlayRequested(aweme,attach);
         cancelPendingPlay();
@@ -143,7 +160,7 @@ public final class MediaSourceResolver {
     public static boolean pendingPaused(){synchronized(LOCK){return waitingPlay!=null&&waitingPlay.paused;}}
     public static void cancelPendingPlay(){synchronized(LOCK){PendingPlay p=waitingPlay;waitingPlay=null;playSequence++;if(p!=null&&p.timeout!=null)main().removeCallbacks(p.timeout);}}
     /** Native stop may reference an old holder. Only cancel the matching pending item/scene. */
-    public static void onNativeStop(String attach,String id){NativeRequestGuard.cancelCurrent(attach,id);synchronized(LOCK){PendingPlay p=waitingPlay;if(p!=null&&(attach==null||attach.isEmpty()||attach.equals(p.attach))&&(id==null||id.isEmpty()||id.equals(p.id)))cancelPendingPlay();RefreshRequest r=refreshing;if(r!=null&&(attach==null||attach.isEmpty()||attach.equals(r.attach))&&(id==null||id.isEmpty()||id.equals(r.id)))cancelRefreshLocked();}}
+    public static void onNativeStop(String attach,String id){PlayInterceptor interceptor=playInterceptor;if(interceptor!=null)try{interceptor.nativeStop(attach,id);}catch(RuntimeException ignored){}NativeRequestGuard.cancelCurrent(attach,id);synchronized(LOCK){PendingPlay p=waitingPlay;if(p!=null&&(attach==null||attach.isEmpty()||attach.equals(p.attach))&&(id==null||id.isEmpty()||id.equals(p.id)))cancelPendingPlay();RefreshRequest r=refreshing;if(r!=null&&(attach==null||attach.isEmpty()||attach.equals(r.attach))&&(id==null||id.isEmpty()||id.equals(r.id)))cancelRefreshLocked();}}
     public static void invalidateWindow(){NativeRequestGuard.cancelCurrent();cancelPendingPlay();synchronized(LOCK){readinessEpoch.incrementAndGet();cancelRefreshLocked();generation++;currentVideo.clear();currentId=null;currentReady=false;readySession=-1;visibleWindow=null;batches.clear();desired.clear();pending.clear();if(active!=null)active.cancel(true);}NativePreload.cancel();QualityPolicy.invalidatePlaybackSnapshot();}
     public static void qualityChanged(){NativeRequestGuard.onQualityChanged();NativePreload.cancel();PendingPlay p;boolean automatic=QualityPolicy.getQuality(null)==QualityPolicy.AUTO;synchronized(LOCK){qualityRevision++;readinessEpoch.incrementAndGet();if(active!=null&&"readiness".equals(active.phase)){active.readinessAborted=true;active.cancelCall();}cancelRefreshLocked();p=waitingPlay;if(automatic)clearSourceRequests();}if(p!=null&&automatic)main().post(()->finishPlay(p,false));else if(!automatic)prefetchNextMedia();}
 

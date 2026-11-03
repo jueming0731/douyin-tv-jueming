@@ -12,9 +12,11 @@ final class NativeExoEngine {
     private boolean closed,prepared;
     private static final String EXO="com.google.android.exoplayer2.";
     static void verifyRuntime()throws Exception{
-        Class.forName(EXO+"ExoPlayer$Builder").getConstructor(Context.class);
-        Class.forName(EXO+"ExoPlayer$Builder").getMethod("setLoadControl",Class.forName(EXO+"LoadControl"));
-        Class.forName(EXO+"ExoPlayer$Builder").getMethod("setRenderersFactory",Class.forName(EXO+"RenderersFactory"));
+        // The shipped 2.13-era core only has SimpleExoPlayer.Builder(Context, RenderersFactory),
+        // exactly what the original q0.h.f uses; ExoPlayer.Builder(Context) does not exist there.
+        Class.forName(EXO+"SimpleExoPlayer$Builder").getConstructor(Context.class,Class.forName(EXO+"RenderersFactory"));
+        Class.forName(EXO+"SimpleExoPlayer$Builder").getMethod("setLoadControl",Class.forName(EXO+"LoadControl"));
+        Class.forName(EXO+"SimpleExoPlayer$Builder").getMethod("build");
         Class<?> load=Class.forName(EXO+"DefaultLoadControl$Builder");
         load.getConstructor();load.getMethod("setTargetBufferBytes",int.class);
         load.getMethod("setBufferDurationsMs",int.class,int.class,int.class,int.class);
@@ -44,10 +46,10 @@ final class NativeExoEngine {
             return proxyObject(proxy,method,args);
         });
         renders.getClass().getMethod("setMediaCodecSelector",selectorType).invoke(renders,selector);
-        Object builder=Class.forName(EXO+"ExoPlayer$Builder").getConstructor(Context.class).newInstance(context);
-        builder.getClass().getMethod("setLoadControl",Class.forName(EXO+"LoadControl")).invoke(builder,load.getClass().getMethod("build").invoke(load));
-        builder.getClass().getMethod("setRenderersFactory",Class.forName(EXO+"RenderersFactory")).invoke(builder,renders);
-        player=builder.getClass().getMethod("build").invoke(builder);
+        Class<?> builderType=Class.forName(EXO+"SimpleExoPlayer$Builder");
+        Object builder=builderType.getConstructor(Context.class,Class.forName(EXO+"RenderersFactory")).newInstance(context,renders);
+        builderType.getMethod("setLoadControl",Class.forName(EXO+"LoadControl")).invoke(builder,load.getClass().getMethod("build").invoke(load));
+        player=builderType.getMethod("build").invoke(builder);
         setVolume(0,0);exo("setVideoSurface",new Class<?>[]{Surface.class},surface);
         Class<?> listener=Class.forName(EXO+"Player$Listener");
         Object callbacks=Proxy.newProxyInstance(listener.getClassLoader(),new Class<?>[]{listener},(proxy,method,args)->{

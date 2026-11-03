@@ -137,9 +137,18 @@ final class NativeExoSlot implements PlaybackHandoff.Player, TextureView.Surface
     private void failure() { if(closed||failed)return;failed=true;ui.post(()->{if(!closed)listener.failed(this);}); }
     @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture surface) { trace("surface_destroyed");if(!closed)failure();return true; }
     @Override public void onSurfaceTextureSizeChanged(SurfaceTexture surface,int w,int h) { fit();freezeIfReady(); }
+    private boolean fittedCrop;
+    /** Re-applies the user's "完整画面 / 铺满裁切" preference without touching the decoder. */
+    void refit() { if(!closed&&PlaybackLayout.isCrop(context)!=fittedCrop)fit(); }
+    int videoWidth() { return videoWidth; }
+    int videoHeight() { return videoHeight; }
+    long duration() { try{return player==null||closed?0:player.getDuration();}catch(RuntimeException error){return 0;} }
+    boolean prepared() { return prepared&&!closed&&!failed; }
+    void seekTo(long position) { try{if(prepared&&!closed){long d=player.getDuration();player.seekTo(Math.max(0,d>0?Math.min(d,position):position));}}catch(RuntimeException error){failure();} }
     private void fit() {
         int w=texture.getWidth(),h=texture.getHeight();if(w<=0||h<=0||videoWidth<=0||videoHeight<=0)return;
-        float scale=Math.min(w/(float)videoWidth,h/(float)videoHeight);
+        fittedCrop=PlaybackLayout.isCrop(context);
+        float scale=fittedCrop?Math.max(w/(float)videoWidth,h/(float)videoHeight):Math.min(w/(float)videoWidth,h/(float)videoHeight);
         Matrix matrix=new Matrix();matrix.setScale(videoWidth*scale/w,videoHeight*scale/h,w/2f,h/2f);texture.setTransform(matrix);
     }
 }
