@@ -32,6 +32,7 @@ public final class PlayerActivity extends Activity implements Factory, AsyncHost
     private PlaybackHandoff coordinator;
     private PlatformSlot boot, foreground;
     private Ticket foregroundTicket;
+    private Item lastPrediction;
     private boolean resumed, playing=true, focusHeld, focusAllowed=true, serialMode, external;
     private boolean dualDeclared;
     private int index, epoch;
@@ -68,14 +69,22 @@ public final class PlayerActivity extends Activity implements Factory, AsyncHost
     private int find(Item item) { for(int n=0;n<sources.size();n++)if(sources.get(n).id.equals(item.id))return n;return -1; }
     private void start(int target) {
         if(!resumed||!shutdown())return;index=Math.max(0,Math.min(sources.size()-1,target));epoch++;
-        bindFocusListener();
+        bindFocusListener();lastPrediction=null;
         boot=new PlatformSlot(this,root,sources.get(index),null,this);slots.add(boot);
         boot.scene.bringToFront();status.bringToFront();bootDeadline=SystemClock.uptimeMillis()+8000;boot.prepare();note("正在准备视频");
     }
     private final Runnable tick=new Runnable(){public void run(){
         if(!resumed)return;
         if(boot!=null&&SystemClock.uptimeMillis()>bootDeadline){PlatformSlot timed=boot;boot=null;dispose(timed);note("视频准备超时，可按上下切换");}
-        if(coordinator!=null){coordinator.tick();if(coordinator.state()==State.ACTIVE&&playing&&focusAllowed&&focusHeld&&!serialMode&&!external&&index+1<sources.size())coordinator.prewarm(item(index+1));}
+        if(coordinator!=null){
+            coordinator.tick();
+            if(coordinator.state()==State.ACTIVE&&playing&&focusAllowed&&focusHeld&&!serialMode&&!external&&index+1<sources.size()){
+                Item next=item(index+1);
+                // A timed-out prediction must not create another decoder every tick cycle.
+                // Explicit navigation still uses the coordinator's normal bounded fallback.
+                if(!next.equals(lastPrediction)){lastPrediction=next;coordinator.prewarm(next);}
+            }
+        }
         ui.postDelayed(this,50);
     }};
     @Override public boolean supports(Item current,Item next) {
