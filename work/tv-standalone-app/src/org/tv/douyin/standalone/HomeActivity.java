@@ -21,6 +21,8 @@ public final class HomeActivity extends Activity {
   LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setPadding(px(36),px(20),px(36),px(16));root.setBackgroundColor(0xff10151f);setContentView(root);
   TextView title=new TextView(this);title.setText("决明电视  /  我的影库");title.setTextSize(28);title.setTextColor(Color.WHITE);root.addView(title);
   status=new TextView(this);status.setTextSize(15);status.setTextColor(0xffaabbd0);status.setPadding(0,px(8),0,px(12));root.addView(status);
+  LinearLayout publicNav=new LinearLayout(this);root.addView(publicNav);
+  button(publicNav,"抖音公开视频",()->startActivity(new Intent(this,PublicVideoActivity.class)));
   LinearLayout nav=new LinearLayout(this);root.addView(nav);
   for(String t:new String[]{"全部","收藏","最近"})button(nav,t,()->{tab=t;render();});
   button(nav,"导入列表",()->pick(1,"application/json"));button(nav,"本地视频",()->pick(2,"video/*"));button(nav,"设置",this::settings);
@@ -33,7 +35,7 @@ public final class HomeActivity extends Activity {
   ArrayList<MediaEntry> shown=new ArrayList<>();android.content.SharedPreferences prefs=getSharedPreferences("library",0);
   for(MediaEntry e:entries)if(tab.equals("全部")||tab.equals("收藏")&&prefs.getBoolean("fav."+e.id,false)||tab.equals("最近")&&prefs.getLong("seen."+e.id,0)>0)shown.add(e);
   if(tab.equals("最近"))java.util.Collections.sort(shown,(a,b)->Long.compare(prefs.getLong("seen."+b.id,0),prefs.getLong("seen."+a.id,0)));
-  if(shown.isEmpty()){TextView empty=new TextView(this);empty.setText("这里还没有视频\n\n导入你有权使用的 HTTPS 媒体列表，或选择本地视频。\n抖音分享页不是媒体直链，当前不提供分享链接解析。\n\n可先用设置中的横竖测试片检查播放；测试片不属于抖音内容。");empty.setTextSize(20);empty.setTextColor(Color.WHITE);empty.setPadding(px(16),px(30),px(16),px(30));list.addView(empty);}
+  if(shown.isEmpty()){TextView empty=new TextView(this);empty.setText("这里还没有视频\n\n导入你有权使用的 HTTPS 媒体列表，或选择本地视频。\n要打开抖音公开作品，请选择上方“抖音公开视频”并输入 VideoID 或标准视频链接。\n\n可先用设置中的横竖测试片检查播放；测试片不属于抖音内容。");empty.setTextSize(20);empty.setTextColor(Color.WHITE);empty.setPadding(px(16),px(30),px(16),px(30));list.addView(empty);}
   for(MediaEntry e:shown)button(list,(prefs.getBoolean("fav."+e.id,false)?"★  ":"")+e.title+(e.expired(System.currentTimeMillis()/1000)?"  · 地址已过期":""),()->{
    Intent play=new Intent(this,PlayerActivity.class);play.putExtra("mode","library");play.putExtra("id",e.id);startActivity(play);
   });
@@ -54,7 +56,7 @@ public final class HomeActivity extends Activity {
   if(n<2){String key=n==0?"autoplay":"dual";android.content.SharedPreferences p=getSharedPreferences("settings",0);p.edit().putBoolean(key,!p.getBoolean(key,true)).apply();}
   else if(n==2)startActivity(new Intent(this,PlayerActivity.class).putExtra("mode","demo"));
   else if(n==3)new AlertDialog.Builder(this).setMessage("清空已导入列表和本机收藏、记录？不会删除原视频文件。").setNegativeButton("取消",null).setPositiveButton("清空",(a,b)->{if(busy)return;busy=true;io.execute(()->{Library.clear(this);ui.post(()->{busy=false;if(!isDestroyed())refresh();});});}).show();
-  else new AlertDialog.Builder(this).setTitle("决明电视 0.1").setMessage("独立电视播放器；不隶属于抖音。\n\n当前支持：本地视频、用户授权媒体列表、收藏、记录与连续播放。没有可用的平台登录凭据或推荐接口授权，不模拟登录、点赞、评论。\n\nMedia3 / AndroidX / Guava 等开源组件的版本、许可证与来源随源码及 APK assets/THIRD_PARTY_NOTICES.txt 提供。\n\n媒体列表仅存本机私有目录，关闭备份，不采集账号和统计信息。").setPositiveButton("知道了",null).show();
+  else new AlertDialog.Builder(this).setTitle("决明电视 0.2").setMessage("独立电视播放器；不隶属于抖音。\n\n当前支持：本地视频、用户授权媒体列表、收藏、记录与连续播放。没有可用的平台登录凭据或推荐接口授权，不模拟登录、点赞、评论。\n\nMedia3 / AndroidX / Guava 等开源组件的版本、许可证与来源随源码及 APK assets/THIRD_PARTY_NOTICES.txt 提供。\n\n媒体列表仅存本机私有目录，关闭备份，不采集账号和统计信息。").setPositiveButton("知道了",null).show();
  }).setNegativeButton("返回",null).show();}
  @Override protected void onDestroy(){ui.removeCallbacksAndMessages(null);io.shutdown();super.onDestroy();}
 }

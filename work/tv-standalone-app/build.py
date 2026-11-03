@@ -88,7 +88,7 @@ if args.backend=='media3':
                 run(args.build_tools/'aapt2','compile','--dir',res/'res','-o',compiled)
                 extra_resources += ['-R',compiled]
     text=manifest.read_text().replace('android:minSdkVersion="21"','android:minSdkVersion="23"')
-    text=text.replace('<!-- Network permission is added only for the Media3 build. -->', '<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />\n    <uses-permission android:name="android.permission.WAKE_LOCK" />')
+    text=text.replace('<!-- Media3 playback permissions. -->', '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />\n    <uses-permission android:name="android.permission.WAKE_LOCK" />')
     manifest=build/'AndroidManifest.xml';manifest.write_text(text)
     (build/'generated').mkdir(exist_ok=True)
     run(args.build_tools/'aapt2','link','--auto-add-overlay','-I',args.android_jar,'--manifest',manifest,
@@ -112,7 +112,7 @@ run(args.build_tools / 'zipalign', '-f', '4', unsigned, output)
 run(args.build_tools / 'zipalign', '-c', '4', output)
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
-report = {'scope': 'standalone TV app / imported media; NOT official Douyin client',
+report = {'scope': 'standalone TV app / official public web player + imported media; NOT official Douyin client',
           'backend': args.backend, 'min_sdk': int(minimum), 'dependencies': locked,
           'package': 'org.tv.douyin.standalone', 'signed': False, 'runtime_tested': False,
           'apk_sha256': digest(output), 'apk_bytes': output.stat().st_size,

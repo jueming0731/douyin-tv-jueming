@@ -1,3 +1,17 @@
+# 2026-11-03 官方公开视频入口 0.2.0 验证
+
+从远端 `16a1b3cb2d73f589442cc752c6a3977cd1b1239a` 恢复，未复用旧环境未提交文件。
+
+- 新增官方 iframe 契约 fixture 测试：32项通过。输入ID/标准链接、拒绝非官方域名及异常参数、iframe地址校验、业务错误、HTTP错误分类。
+- 既有媒体库29项、首帧门控21项、协调器48场景/1212断言全部通过；仅JVM逻辑/适配器模拟。
+- Temurin JDK17.0.17 release8、官方 Android API36、build-tools36：Java编译、资源链接、D8 min-api23、zipalign校验成功。Media3依赖按锁文件校验SHA256。
+- 产物 `build/media3/tv-standalone-unsigned.apk`：5,869,452字节，SHA256 `40330a7dd651dacefe8640d9d9d76b121b5eff139b37566a2d091ff7153b9d85`。
+- aapt确认版本 `0.2.0 / 2`，包名 `org.tv.douyin.standalone`，minSdk23/targetSdk34；INTERNET、ACCESS_NETWORK_STATE、WAKE_LOCK 三项权限。1个DEX、0个.so。
+- 本轮未签名。旧环境独立测试密钥不在新工作区，未重新生成或替换；本轮APK不能直接安装。既有构建脚本的显式测试签名选项仍保留。
+- 请求官方接口时 CONNECT 代理403，curl退出56；并非官方业务响应。没有真实公开视频播放、Android UI/遥控器或模拟器/电视运行证据，未部署。
+
+日志：当前云端 `/tmp/standalone-tests.log`、`/tmp/standalone-build.log`。实现与后续验收步骤见 [PUBLIC_VIDEO.md](PUBLIC_VIDEO.md)。下方为上一提交的历史构建记录，不代表本轮签名或运行结果。
+
 # 2026-11-03 云端构建记录
 
 分支：`feat/standalone-tv-app`。应用包名 `org.tv.douyin.standalone`，版本 `0.1.0 / 1`。
