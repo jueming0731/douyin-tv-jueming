@@ -49,7 +49,6 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ArrayList<NativeExoSlot> slots = new ArrayList<>();
     private final LinkedHashMap<String, NativePlaybackSource> known = new LinkedHashMap<>();
-    private final Map<View, Float> veiledAlpha = new HashMap<>();
     private final Map<View, Drawable> veiledBackground = new HashMap<>();
     private final AudioManager audio;
     private WeakReference<View> pager = new WeakReference<>(null);
@@ -67,8 +66,14 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
     private static volatile String lastReason = "尚未起播";
     private final HashMap<String, Integer> retries = new HashMap<>();
     private android.widget.TextView status;
-    private ViewTreeObserver.OnPreDrawListener veilGuard;
-    private WeakReference<View> veilOwner = new WeakReference<>(null);
+    /** Native views made transparent because one of our slots shows that page's video. */
+    private final Map<View, Float> veiled = new HashMap<>();
+    private ViewTreeObserver.OnPreDrawListener frameGuard;
+    private WeakReference<View> guardOwner = new WeakReference<>(null);
+    /** Navigation target that waits until its page finished sliding in before the handoff. */
+    private NativePlaybackSource pendingSource;
+    private boolean pendingPlaying;
+    private Ticket nativeUiTicket;
 
     private static final class Resume {
         final WeakReference<Object> aweme; final long position; final boolean playing;
@@ -255,6 +260,8 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         }
         if (coordinator != null && foreground != null && position <= 250) {
             playing = play;
+            if (!settled(source.aweme)) { pendingSource = source; pendingPlaying = play; return; } // hand over when the slide lands
+            pendingSource = null;
             Result result = coordinator.request(item(source));
             Log.i(TAG, "request result=" + result + " state=" + (coordinator == null ? "closed" : coordinator.state()));
             return;
@@ -320,7 +327,7 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
             View feed = pager.get();
             if (feed != null && AutoAdvance.isEnabled(activity) && !AutoAdvance.isInteractionBlocked()) {
                 int index = currentItem(feed), count = itemCount(feed);
-                if (index >= 0 && index + 1 < count && TransitionPolicy.movePager(feed, index + 1, false)) return;
+                if (index >= 0 && index + 1 < count && TransitionPolicy.movePager(feed, index + 1)) return;
             }
             slot.seekTo(0); coordinator.setPlaying(playing);
         } catch (RuntimeException unavailable) { slot.seekTo(0); }
@@ -331,7 +338,8 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         if (boot != null && SystemClock.uptimeMillis() > bootDeadline) { Log.w(TAG, "boot_timeout"); ticking = false; retryOrFail(boot.source.aweme, "8 秒内没有出画面"); return; }
         NativeExoSlot owner = foreground != null ? foreground : boot;
         try { owner.source.requireCurrent(); } catch (Exception stale) { ticking = false; retryOrFail(owner.source.aweme, "播放源已过期"); return; }
-        if (foreground != null) { foreground.refit(); if (veilOwner.get() == null && coordinator != null && coordinator.ownsForeground(foregroundTicket)) veil(foreground.source.aweme); }
+        if (foreground != null) foreground.refit();
+        handOverIfSettled();
         if (coordinator != null) {
             coordinator.tick();
             if (coordinator != null && coordinator.state() == State.ACTIVE && playing && focusAllowed && !serial) prewarmNext();
@@ -393,7 +401,8 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
     @Override public void present(Ticket ticket, PlaybackHandoff.Player player, Object background) {
         foreground = (NativeExoSlot) player; foregroundTicket = ticket;
         foreground.scene.bringToFront();
-        veil(foreground.source.aweme);
+        layoutFrame();
+        nativeUi(foreground.source.aweme, playing);
     }
 
     @Override public void presentAsync(Receipt receipt, Ticket ticket, PlaybackHandoff.Player player, Object background) {
@@ -459,6 +468,7 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
             InlineDualPlayer p = p(); if (p == null) return false;
             if (p.foreground == null && p.boot == null) { p.retryFailed(); return true; } // 确定键重试
             p.playing = !p.playing; if (p.coordinator != null) p.coordinator.setPlaying(p.playing);
+            if (p.foreground != null) { p.nativeUiTicket = null; p.nativeUi(p.foreground.source.aweme, p.playing); }
             return true;
         }
         @Override public boolean seekBy(int delta) { InlineDualPlayer p = p(); if (p == null || p.foreground == null) return false; p.foreground.seek(delta); return true; }
@@ -605,6 +615,7 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
 
     private void teardown() {
         releaseSlots();
+        removeGuard(); pendingSource = null;
         unveil();
         if (audio != null) audio.abandonAudioFocus(focus);
         focusHeld = false; predicted = null; known.clear();
@@ -645,32 +656,90 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         container.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         parent.addView(container, 0, new FrameLayout.LayoutParams(-1, -1));
         pager = new WeakReference<>(feed);
+        installGuard(feed);
         return true;
     }
 
-    /** Make only the presented row's native video surface, cover and page backgrounds transparent. */
-    private void veil(Object aweme) {
-        unveil();
-        View feed = pager.get(); if (feed == null) return;
-        try {
-            Object holder = holder(feed, aweme); if (holder == null) return;
-            hide(field(holder, "t")); hide(field(holder, "mCoverView"));
-            clearBackground(feed);
-            if (feed instanceof ViewGroup) clearBackground(((ViewGroup) feed).getChildAt(0));
-            Object item = field(holder, "R"); clearBackground(item instanceof View ? (View) item : null);
-            veilGuard = () -> { for (Map.Entry<View, Float> e : veiledAlpha.entrySet()) if (e.getKey().getAlpha() != 0f) e.getKey().setAlpha(0f); return true; };
-            feed.getViewTreeObserver().addOnPreDrawListener(veilGuard); veilOwner = new WeakReference<>(feed);
-        } catch (Exception unavailable) { /* native views stay visible: video simply remains behind them */ }
+    /** Runs before every frame while attached: each slot's video follows its page's actual position
+     * (so the outgoing video slides out playing and the prewarmed first frame slides in), and only
+     * pages whose video we really show have their native surface/cover made transparent. */
+    private void installGuard(View feed) {
+        removeGuard();
+        frameGuard = () -> { layoutFrame(); return true; };
+        feed.getViewTreeObserver().addOnPreDrawListener(frameGuard); guardOwner = new WeakReference<>(feed);
     }
-    private void hide(Object view) { if (view instanceof View) { View v = (View) view; veiledAlpha.put(v, v.getAlpha()); v.setAlpha(0f); } }
+    private void removeGuard() {
+        View owner = guardOwner.get();
+        if (owner != null && frameGuard != null && owner.getViewTreeObserver().isAlive()) owner.getViewTreeObserver().removeOnPreDrawListener(frameGuard);
+        frameGuard = null; guardOwner = new WeakReference<>(null);
+    }
+    private void layoutFrame() {
+        View feed = pager.get(); if (closed || feed == null || container == null) return;
+        HashSet<View> wanted = new HashSet<>();
+        int height = Math.max(1, container.getHeight());
+        for (NativeExoSlot slot : slots) {
+            if (slot.released()) continue;
+            View page = null; Object holder = null;
+            try { holder = holder(feed, slot.source.aweme); Object item = holder == null ? null : field(holder, "R"); page = item instanceof View ? (View) item : null; } catch (Exception ignored) {}
+            float y = page == null || page.getParent() == null ? height : page.getTop() + page.getTranslationY();
+            if (slot.scene.getTranslationY() != y) slot.scene.setTranslationY(y);
+            boolean shows = slot == foreground || slot.holdingFrame();
+            if (holder != null && shows) try {
+                Object texture = field(holder, "t"), cover = field(holder, "mCoverView");
+                if (texture instanceof View) wanted.add((View) texture);
+                if (cover instanceof View) wanted.add((View) cover);
+                if (page != null && page.getBackground() != null) clearBackground(page);
+            } catch (Exception ignored) {}
+        }
+        if (!wanted.isEmpty()) { clearBackground(feed); if (feed instanceof ViewGroup) clearBackground(((ViewGroup) feed).getChildAt(0)); }
+        for (Iterator<Map.Entry<View, Float>> i = veiled.entrySet().iterator(); i.hasNext();) {
+            Map.Entry<View, Float> e = i.next();
+            if (!wanted.contains(e.getKey())) { e.getKey().setAlpha(e.getValue()); i.remove(); }
+        }
+        for (View v : wanted) { if (!veiled.containsKey(v)) veiled.put(v, v.getAlpha() == 0f ? 1f : v.getAlpha()); if (v.getAlpha() != 0f) v.setAlpha(0f); }
+        handOverIfSettled();
+    }
     private void clearBackground(View view) { if (view != null && view.getBackground() != null) { veiledBackground.put(view, view.getBackground()); view.setBackground(null); } }
     private void unveil() {
-        View owner = veilOwner.get();
-        if (owner != null && veilGuard != null && owner.getViewTreeObserver().isAlive()) owner.getViewTreeObserver().removeOnPreDrawListener(veilGuard);
-        veilGuard = null; veilOwner = new WeakReference<>(null);
-        for (Map.Entry<View, Float> e : veiledAlpha.entrySet()) e.getKey().setAlpha(e.getValue());
+        for (Map.Entry<View, Float> e : veiled.entrySet()) e.getKey().setAlpha(e.getValue());
         for (Map.Entry<View, Drawable> e : veiledBackground.entrySet()) if (e.getKey().getBackground() == null) e.getKey().setBackground(e.getValue());
-        veiledAlpha.clear(); veiledBackground.clear();
+        veiled.clear(); veiledBackground.clear();
+    }
+    /** Page fully landed (no slide offset): the moment Douyin hands playback to the new video. */
+    private boolean settled(Object aweme) {
+        View feed = pager.get(); if (feed == null) return true;
+        try {
+            Object holder = holder(feed, aweme); Object item = holder == null ? null : field(holder, "R");
+            if (!(item instanceof View)) return false;
+            View page = (View) item; return Math.abs(page.getTop() + page.getTranslationY()) < 1f;
+        } catch (Exception e) { return true; }
+    }
+    private void handOverIfSettled() {
+        NativePlaybackSource target = pendingSource;
+        if (target == null || closed || coordinator == null || foreground == null || !settled(target.aweme)) return;
+        pendingSource = null;
+        View feed = pager.get();
+        if (feed == null || !current(feed, target.aweme)) return; // user moved on again; newer play wins
+        boolean play = pendingPlaying;
+        ui.post(() -> {
+            if (closed || coordinator == null) return;
+            playing = play;
+            Result result = coordinator.request(item(target));
+            Log.i(TAG, "settled request result=" + result);
+        });
+    }
+    /** Mirror the original holder's reaction to native Playing/Paused events, which no longer fire:
+     * Playing hides the pause overlay and starts the 3s info auto-hide; Paused shows the overlay. */
+    private void nativeUi(Object aweme, boolean play) {
+        if (foregroundTicket != null && foregroundTicket == nativeUiTicket) return;
+        nativeUiTicket = foregroundTicket;
+        View feed = pager.get(); if (feed == null) return;
+        try {
+            Object holder = holder(feed, aweme); if (holder == null) { nativeUiTicket = null; return; }
+            Object pause = field(holder, "pauseContainer");
+            if (pause instanceof View) ((View) pause).setVisibility(play ? View.GONE : View.VISIBLE);
+            try { holder.getClass().getMethod(play ? "l0" : "m0", boolean.class).invoke(holder, true); } catch (NoSuchMethodException absent) { /* other holder */ }
+        } catch (Exception unavailable) { nativeUiTicket = null; }
     }
 
     // ---------------------------------------------------------------- native reflection helpers

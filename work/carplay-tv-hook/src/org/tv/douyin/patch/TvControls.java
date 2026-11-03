@@ -412,8 +412,8 @@ public final class TvControls {
             if (next < 0 || next >= count) { message(next < 0 ? "已经是第一条" : "正在等待下一批推荐"); return; }
             long sequence=++switchSequence,started=SystemClock.uptimeMillis();
             Log.i("CarplayTV","remoteSwitch=begin seq="+sequence+" from="+now+" to="+next+" eventAgeMs="+Math.max(0,started-eventTime));
-            // Dual playback already decoded the next row behind the pager: switch instantly, no slide.
-            if (!TransitionPolicy.movePager(pager, next, !InlineDualPlayer.owns(activity))) throw new IllegalStateException("native pager unavailable");
+            // Dual playback keeps the native slide: both videos follow their pages, handoff on settle.
+            if (!TransitionPolicy.movePager(pager, next)) throw new IllegalStateException("native pager unavailable");
             // The native bind and parent-layout listeners fit the new surface at its actual size.
             // A delayed whole-pool refit here would run only for manual switches during first-frame handoff.
             Log.i("CarplayTV", "page=" + next + " total=" + count + " animated=true");

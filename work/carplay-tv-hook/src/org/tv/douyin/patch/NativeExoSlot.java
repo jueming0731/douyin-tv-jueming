@@ -163,6 +163,8 @@ final class NativeExoSlot implements PlaybackHandoff.Player, TextureView.Surface
     int videoHeight() { return videoHeight; }
     long duration() { try{return player==null||closed?0:player.getDuration();}catch(RuntimeException error){return 0;} }
     boolean prepared() { return prepared&&!closed&&!failed; }
+    /** A prewarmed slot holding its decoded first frame (paused, silent), ready to slide in. */
+    boolean holdingFrame() { return !closed&&!failed&&pausedAtFrame&&!promoted; }
     void seekTo(long position) { try{if(prepared&&!closed){long d=player.getDuration();player.seekTo(Math.max(0,d>0?Math.min(d,position):position));}}catch(RuntimeException error){failure();} }
     private void fit() {
         int w=texture.getWidth(),h=texture.getHeight();if(w<=0||h<=0||videoWidth<=0||videoHeight<=0)return;
