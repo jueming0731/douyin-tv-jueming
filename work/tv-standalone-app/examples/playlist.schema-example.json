@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "replace-with-your-video-id",
+      "title": "格式示例：请换成你有权使用的视频",
+      "url": "https://media.example/replace-with-authorized-video.mp4",
+      "expires": 0,
+      "mime": "video/avc",
+      "width": 1080,
+      "height": 1920,
+      "fps": 30
+    }
+  ]
+}
