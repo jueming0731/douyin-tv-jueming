@@ -379,6 +379,38 @@ public final class MediaSourceResolverTest {
   MediaSourceResolver.invalidateWindow();o.stopped=false;o.active=new f.b.a.a.a.q0.h.d(new o.Player());visibleWindowCall(pager);eq(field("currentReady"),false,"replaced decoder cannot inherit prior rendered eligibility");
   MediaSourceResolver.invalidateWindow();o.active=new f.b.a.a.a.q0.h.d(o.player);QualityPolicy.onPlaybackStarted(a);visibleWindowCall(pager);eq(field("currentReady"),false,"same Video newly prepared still waits for its own first frame");
  }
+ public static class AutoVideo extends Video {public Address getProperPlayAddr(){return rates.isEmpty()?null:rates.get(0).address;}}
+ static void nativeEmbeddedWindow()throws Exception{
+  reset();allowHardware();QualityPolicy.setQuality(null,1080);
+  Video a=video(1080),b=video(1080);Aweme first=new Aweme("2101",a),second=new Aweme("2102",b);
+  o.b=first;androidx.viewpager2.widget.ViewPager2 pager=new androidx.viewpager2.widget.ViewPager2();f.b.a.a.a.d.g.n adapter=new f.b.a.a.a.d.g.n(pager,first,second);pager.adapter=adapter;
+  eq(MediaSourceResolver.nativePlaybackWindow(null).size(),0,"null page retains native player");
+  eq(MediaSourceResolver.nativePlaybackWindow(new LookalikePager()).size(),0,"only actual pager inspected");
+  List<NativePlaybackSource> rows=MediaSourceResolver.nativePlaybackWindow(pager);
+  eq(rows.size(),2,"ORIGINAL native current/next accepted without a public supplement");
+  NativePlaybackSource source=rows.get(0);eq(source.aweme,first,"native business identity retained in process");eq(source.video,a,"native Video retained");
+  eq(QualityPolicy.isSupplementAddress(source.address),false,"native source is not relabelled public");
+  eq(source.key,a.rates.get(0).address.hash,"same native representation cache key");eq(bb.x.requests.size(),0,"native selection never requests another API");
+  com.google.android.exoplayer2.source.ProgressiveMediaSource media=(com.google.android.exoplayer2.source.ProgressiveMediaSource)source.mediaSource();
+  eq(media.item.uri,source.url,"exact native issued URL used");eq(media.factory.key,source.key,"actual media factory receives native cache key");
+  com.google.android.exoplayer2.upstream.ResolvingDataSource.Factory factory=(com.google.android.exoplayer2.upstream.ResolvingDataSource.Factory)media.factory.dataSourceFactory;
+  eq(factory.upstream instanceof com.google.android.exoplayer2.upstream.cache.CacheDataSource.Factory,true,"native cache transport reused, no replacement HTTP client");
+  Map<String,String> headers=new HashMap<>();headers.put("Authorization","fixture-context");headers.put("Cookie","fixture-session");Object context=new Object();
+  com.google.android.exoplayer2.upstream.DataSpec spec=new com.google.android.exoplayer2.upstream.DataSpec.Builder().setUri(source.url).setKey(source.key).setPosition(1024).setLength(2048).setFlags(4).setHttpRequestHeaders(headers).setCustomData(context).build();
+  com.google.android.exoplayer2.upstream.DataSpec copied=factory.resolver.resolveDataSpec(spec);
+  eq(copied.httpRequestHeaders,headers,"native request headers preserved, not stripped/exported");eq(copied.customData,context,"native request context preserved");eq(copied.position,1024L,"range start preserved");eq(copied.length,2048L,"range length preserved");eq(copied.flags,4,"native flags preserved");
+  try{factory.resolver.resolveDataSpec(new com.google.android.exoplayer2.upstream.DataSpec.Builder().setUri("https://other.example/changed").build());throw new AssertionError("changed source accepted");}catch(IOException expected){checks++;}
+  second.privateStatus=1;eq(MediaSourceResolver.nativePlaybackWindow(pager).size(),1,"restricted next row is not decoded");second.privateStatus=0;
+  first.deleted=true;eq(MediaSourceResolver.nativePlaybackWindow(pager).size(),0,"deleted foreground retains native permission path");first.deleted=false;
+  pager.adapter=null;eq(MediaSourceResolver.nativePlaybackWindow(pager).size(),0,"null adapter safe");pager.adapter=adapter;
+  adapter.a.set(0,new Aweme("2101",null));o.b=(Aweme)adapter.a.get(0);eq(MediaSourceResolver.nativePlaybackWindow(pager).size(),0,"null Video safe");adapter.a.set(0,first);o.b=first;
+  List<String> urls=a.rates.get(0).address.urls;a.rates.get(0).address.urls=null;eq(MediaSourceResolver.nativePlaybackWindow(pager).size(),0,"null URL list safe");a.rates.get(0).address.urls=urls;
+  MediaSourceResolver.onAccountChanged();try{source.requireCurrent();throw new AssertionError("old account source accepted");}catch(IOException expected){checks++;}
+  source=MediaSourceResolver.nativePlaybackWindow(pager).get(0);QualityPolicy.setQuality(null,720);try{source.requireCurrent();throw new AssertionError("old quality source accepted");}catch(IOException expected){checks++;}
+  AutoVideo auto=new AutoVideo();auto.rates=video(1080).rates;auto.cdnUrlExpired=4102444800L;first=new Aweme("2201",auto);adapter.a.clear();adapter.a.add(first);o.b=first;QualityPolicy.setQuality(null,QualityPolicy.AUTO);
+  rows=MediaSourceResolver.nativePlaybackWindow(pager);eq(rows.size(),1,"AUTO uses existing getProperPlayAddr rather than supplemental endpoint");eq(rows.get(0).address,auto.getProperPlayAddr(),"AUTO native choice preserved");
+  auto.rates.clear();eq(MediaSourceResolver.nativePlaybackWindow(pager).size(),0,"null AUTO address safe");
+ }
  static void independentPublicWindow()throws Exception{
   reset();allowHardware();QualityPolicy.setQuality(null,QualityPolicy.MAX);
   Video a=video(576),b=video(576),c=video(576);Aweme first=new Aweme("1111",a),second=new Aweme("1112",b),third=new Aweme("1113",c);
@@ -399,6 +431,7 @@ public final class MediaSourceResolverTest {
   eq(MediaSourceResolver.publicPlaybackWindow(pager).size(),0,"expired public source not exported");
  }
  public static void main(String[] args)throws Exception{
+  if(args.length>0&&"native-embedded".equals(args[0])){nativeEmbeddedWindow();System.out.println("Native embedded source: "+checks+" checks passed (fixtures only)");return;}
   if(args.length>0&&"independent-public".equals(args[0])){independentPublicWindow();System.out.println("Native public selection: "+checks+" checks passed (fixtures only)");return;}
   if(args.length>0&&"tv66-source".equals(args[0])){expiryAndProvenance();sourceRefresh();futureReadiness();System.out.println("Source recovery: "+checks+" checks passed");return;}
   if(args.length>0&&"tv65-return".equals(args[0])){retainedVisiblePlayback();System.out.println("Retained visible playback: "+checks+" checks passed");return;}

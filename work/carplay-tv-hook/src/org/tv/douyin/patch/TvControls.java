@@ -75,6 +75,7 @@ public final class TvControls {
     private int px(int value) { return Math.max(1, Math.round(value * activity.getResources().getDisplayMetrics().widthPixels / 1920f)); }
     private FrameLayout root() { return activity.findViewById(android.R.id.content); }
     private void close() {
+        NativeExoSession.closeForHost(activity);
         boolean current=active==this;closed = true; cancelCommentReturn();
         if(current){QualityPolicy.setSourceUpgradeVisible(false);MediaSourceResolver.invalidateWindow();MediaSourceResolver.cancelPendingPlay();}
         ui.removeCallbacksAndMessages(null);
@@ -98,6 +99,7 @@ public final class TvControls {
     }
     /** Keep adapted background pages intact while a native child Activity is on top. */
     private void suspend(){
+        NativeExoSession.closeForHost(activity);
         suspended=true;cancelCommentReturn();ui.removeCallbacksAndMessages(null);
         QualityPolicy.setSourceUpgradeVisible(false);MediaSourceResolver.invalidateWindow();MediaSourceResolver.cancelPendingPlay();
         if(authorContent!=null)authorContent.pause();
@@ -149,7 +151,7 @@ public final class TvControls {
             public void quality(int value) { QualityPolicy.setQuality(activity, value); if(findPager(root())!=null)QualityPolicy.applyCurrentQuality(); }
             public boolean crop() { return PlaybackLayout.isCrop(activity); }
             public void crop(boolean enabled) { PlaybackLayout.setCrop(activity, enabled); }
-            public void independentPlayer() { if(!blocked()&&IndependentPlayerLaunch.open(activity,findPager(root())))closeBottom();else message("需已安装实验播放器及当前可用的公开补充源；原播放保留"); }
+            public void independentPlayer() { if(!blocked()&&NativeExoSession.open(activity,findPager(root())))closeBottom();else message("当前原生源或播放器不支持同进程实验；保留原播放"); }
             public boolean pointer() { return pointer; }
             public void pointer(boolean enabled) { setPointer(enabled); }
             public boolean hasVideo() { return menuHasVideo; }
@@ -183,7 +185,7 @@ public final class TvControls {
             interactionChanged();
         });
         observer = () -> {
-            if (closed || suspended || applying) return;
+            if (closed || suspended || applying || NativeExoSession.owns(activity)) return;
             boolean blocked = blocked();
             refreshContent();
             if (fullscreen) applyFullscreen();
@@ -222,6 +224,7 @@ public final class TvControls {
     private final Runnable tick = new Runnable() {
         public void run() {
             if (closed || suspended) return;
+            if(NativeExoSession.owns(activity)){ui.postDelayed(this,500);return;}
             boolean blocked=blocked();
             if(exitReturning&&!blocked)ui.post(restoreAfterExit);
             refreshContent();pruneHidden();
@@ -259,7 +262,7 @@ public final class TvControls {
     }
     /** Focus/modal recovery must not depend on another key or restart navigation's idle deadline. */
     private void syncInteractionBlock(){
-        boolean active=menuOpen()||navigation.isActive()||readingComments()||commentReturning||confirmingExit()
+        boolean active=NativeExoSession.owns(activity)||menuOpen()||navigation.isActive()||readingComments()||commentReturning||confirmingExit()
             ||(followContent!=null&&followContent.isActive())||ModalNavigation.hasContent(activity)
             ||HistoryContent.isShowing(activity)||blocked();
         if(active!=interactionBlocked){interactionBlocked=active;AutoAdvance.setInteractionBlocked(active);}

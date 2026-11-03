@@ -9,7 +9,7 @@ def run(args):
  if p.returncode:raise RuntimeError(p.stdout+p.stderr)
  return (p.stdout+p.stderr).strip()
 with tempfile.TemporaryDirectory(prefix='checks-',dir=HERE) as temp:
- build=Path(temp);common=[SRC/'PublicPlaybackSource.java',SRC/'QualityPolicy.java',SRC/'MediaSourceResolver.java',SRC/'CandidateReadiness.java',SRC/'NativePreload.java',SRC/'NativeRequestGuard.java',SRC/'PublicMediaHeaders.java',SRC/'FeedModes.java',SRC/'WatchHistory.java',TESTS/'media-resolver-fixtures/android/os/Handler.java',TESTS/'media-resolver-fixtures/android/util/Log.java',TESTS/'quality-reload-fixtures/android/os/Looper.java']
+ build=Path(temp);common=[SRC/'NativePlaybackSource.java',SRC/'PublicPlaybackSource.java',SRC/'QualityPolicy.java',SRC/'MediaSourceResolver.java',SRC/'CandidateReadiness.java',SRC/'NativePreload.java',SRC/'NativeRequestGuard.java',SRC/'PublicMediaHeaders.java',SRC/'FeedModes.java',SRC/'WatchHistory.java',TESTS/'media-resolver-fixtures/android/os/Handler.java',TESTS/'media-resolver-fixtures/android/util/Log.java',TESTS/'quality-reload-fixtures/android/os/Looper.java']
  old=build/'old';old.mkdir();sources=common+[TESTS/x for x in ['QualityPolicyTest.java','QualityCapabilityDiagnosticsTest.java','QualityReloadTest.java','FeedModesTest.java']]+[HOOK/'quality-review/tests/QualityCodecRegressionTest.java',HOOK/'quality-research/primary-fallback/PrimaryFallbackTest.java',TESTS/'layout-fixtures/com/ss/android/ugc/aweme/feed/api/FeedApi.java']
  sources += [p for p in (TESTS/'quality-reload-fixtures').rglob('*.java') if p.relative_to(TESTS/'quality-reload-fixtures').parts[0]!='android']
  run([JAVA/'javac','--release','8','-cp',ANDROID,'-d',old,*sources])

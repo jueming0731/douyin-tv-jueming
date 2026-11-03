@@ -9,6 +9,7 @@ java = Path(os.environ['JAVA_HOME']) / 'bin'
 with tempfile.TemporaryDirectory(prefix='tv-frame-gate-') as out:
     subprocess.run([str(java/'javac'), '--release', '8', '-Xlint:all', '-Werror', '-d', out,
                     str(home/'src/org/tv/douyin/playerlab/FrameGate.java'),
+                    str(home.parent/'carplay-tv-hook/src/org/tv/douyin/patch/PlaybackFrameGate.java'),
                     str(home/'tests/FrameGateTest.java')], check=True)
     subprocess.run([str(java/'java'), '-ea', '-cp', out, 'org.tv.douyin.playerlab.FrameGateTest'], check=True)
 with tempfile.TemporaryDirectory(prefix='tv-public-source-') as out:

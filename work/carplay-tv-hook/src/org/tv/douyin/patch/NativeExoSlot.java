@@ -1,0 +1,145 @@
+package org.tv.douyin.patch;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Matrix;
+import android.graphics.PorterDuff;
+import android.graphics.SurfaceTexture;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Surface;
+import android.view.TextureView;
+import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import org.tv.douyin.patch.PlaybackHandoff;
+
+/** Same-process Android backend. One native Exo player, source and Surface lifetime. */
+final class NativeExoSlot implements PlaybackHandoff.Player, TextureView.SurfaceTextureListener {
+    private static int nextTraceId;
+    private final int traceId=++nextTraceId; // Activity creates slots only on the main thread.
+    private final long born=android.os.SystemClock.uptimeMillis();
+    private void trace(String event) {
+        android.util.Log.i("TVNativeDual","slot="+traceId+" ageMs="
+                +(android.os.SystemClock.uptimeMillis()-born)+" event="+event);
+    }
+    interface Listener {
+        void ready(NativeExoSlot slot, long frame);
+        void failed(NativeExoSlot slot);
+        void completed(NativeExoSlot slot);
+    }
+    final PlaybackHandoff.Ticket ticket;
+    final NativePlaybackSource source;
+    final FrameLayout scene;
+    final TextureView texture;
+    private final ImageView ambient;
+    private final Context context;
+    private final Listener listener;
+    private final Handler ui=new Handler(Looper.getMainLooper());
+    private final Object outputIdentity=new Object();
+    private final PlaybackFrameGate gate=new PlaybackFrameGate();
+    private NativeExoEngine player;
+    private Surface output;
+    private Bitmap background;
+    private boolean requested, prepared, promoted, closed, failed, pausedAtFrame;
+    private int videoWidth, videoHeight;
+    private long heldPosition;
+    NativeExoSlot(Context context, FrameLayout container, NativePlaybackSource source, PlaybackHandoff.Ticket ticket, Listener listener) {
+        this.context=context;this.source=source;this.ticket=ticket;this.listener=listener;
+        scene=new FrameLayout(context);scene.setBackgroundColor(0xff101218);
+        ambient=new ImageView(context);ambient.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        ambient.setColorFilter(0xff666666,PorterDuff.Mode.MULTIPLY);
+        scene.addView(ambient,new FrameLayout.LayoutParams(-1,-1));
+        texture=new TextureView(context);texture.setOpaque(false);texture.setSurfaceTextureListener(this);
+        scene.addView(texture,new FrameLayout.LayoutParams(-1,-1));
+        // VISIBLE and attached behind current scene, not GONE/alpha-zero. Some devices may still
+        // suppress occluded updates: no fake READY; bounded timeout selects serial playback.
+        container.addView(scene,0,new FrameLayout.LayoutParams(-1,-1));
+        scene.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{fit();freezeIfReady();});
+    }
+    @Override public Object output() { return outputIdentity; }
+    @Override public void prepare() { requested=true;if(texture.isAvailable())open(texture.getSurfaceTexture()); }
+    @Override public void onSurfaceTextureAvailable(SurfaceTexture surface,int w,int h) { trace("surface_available");if(requested)open(surface); }
+    private void open(SurfaceTexture surface) {
+        if(closed||player!=null||surface==null)return;
+        try {
+            output=new Surface(surface);player=new NativeExoEngine();trace("engine_"+"embedded-Exo"+"_surface_"+System.identityHashCode(output));
+            source.requireCurrent();
+            player.prepare(context,source,output,new NativeExoEngine.Events(){
+                public void size(int w,int h){if(!closed){videoWidth=w;videoHeight=h;fit();freezeIfReady();}}
+                public void frame(){if(!closed){trace("rendering_start");gate.decoded();freezeIfReady();}}
+                public void prepared(){if(!closed){trace("prepared_not_frame");prepared=true;player.setVolume(0,0);player.start();freezeIfReady();}}
+                public void error(int code){trace("error_"+code);failure();}
+                public void ended(){if(!closed&&promoted)ui.post(()->{if(!closed)listener.completed(NativeExoSlot.this);});}
+            });
+        } catch(Exception error) { failure(); }
+    }
+    @Override public void onSurfaceTextureUpdated(SurfaceTexture surface) {
+        if(closed||promoted)return;
+        if(gate.texture(surface.getTimestamp()))freezeIfReady();
+    }
+    private void freezeIfReady() {
+        if(closed||promoted||!prepared||!gate.ready()||videoWidth<=0||videoHeight<=0||texture.getWidth()<=0||texture.getHeight()<=0)return;
+        fit();
+        try {
+            player.setVolume(0,0);player.pause();pausedAtFrame=true;
+            // A rendering-start callback PLUS a fresh TextureView buffer, never onPrepared.
+            // Late queued buffers may still arrive after pause; publish the latest frame serial.
+            heldPosition=player.getCurrentPosition();
+            if(ticket!=null&&heldPosition>250){failure();return;}
+            captureDecoration();
+            long frame=gate.frame();
+            ui.post(()->{if(!closed&&!promoted&&gate.frame()==frame){trace("held_frame_"+frame+"_positionMs_"+heldPosition);listener.ready(this,frame);}});
+        } catch(RuntimeException error) { failure(); }
+    }
+    /** Artwork is optional; retain the decoded video even if GPU readback/allocation fails. */
+    private void captureDecoration() {
+        if(background!=null)return;
+        try {
+            Bitmap captured=texture.getBitmap(32,32);
+            if(captured!=null){ambient.setImageBitmap(captured);background=captured;}
+        } catch(RuntimeException | OutOfMemoryError unavailable) {
+            trace("decoration_unavailable");
+        }
+    }
+    @Override public boolean retainsFrame(long frame) {
+        try {source.requireCurrent();return !closed&&!failed&&prepared&&pausedAtFrame&&gate.ready()&&gate.frame()==frame&&output!=null&&output.isValid()
+                &&texture.isAvailable()&&texture.getSurfaceTexture().getTimestamp()==gate.timestamp()
+                &&!player.isPlaying()&&player.getCurrentPosition()<=250;}
+        catch(Exception error){return false;}
+    }
+    Object background() { return background; }
+    long heldPosition() { return heldPosition; }
+    @Override public void quiesce() { if(player!=null&&!closed){player.setVolume(0,0);if(prepared)player.pause();} }
+    @Override public void setPlaying(boolean play) {
+        if(closed||!prepared)throw new IllegalStateException("player not prepared");
+        promoted=true;player.setVolume(0,0);if(play)player.start();else player.pause();trace(play?"start_requested":"pause_requested");
+    }
+    void audible(boolean value) { if(player!=null&&!closed){player.setVolume(value?1:0,value?1:0);trace(value?"volume_one_requested":"volume_zero_requested");} }
+    long position(){return player==null?0:player.getCurrentPosition();}
+    void seek(int delta) { try{if(prepared&&!closed)player.seekTo(Math.max(0,Math.min(player.getDuration(),player.getCurrentPosition()+delta)));}catch(RuntimeException error){failure();} }
+    @Override public void release() {
+        closed=true;gate.close();ui.removeCallbacksAndMessages(null);
+        if(player!=null){
+            // An errored player may reject volume changes; successful release is authoritative.
+            try{player.setVolume(0,0);}catch(RuntimeException ignored){}
+            player.release();player=null;
+        }
+        // If release threw, retain native resources so retry can actually release them.
+        if(output!=null){output.release();output=null;}
+        texture.setSurfaceTextureListener(null);ambient.setImageDrawable(null);
+        if(scene.getParent() instanceof FrameLayout)((FrameLayout)scene.getParent()).removeView(scene);
+        // Let GC reclaim the tiny bitmap: RenderThread may still hold the previous display list.
+        background=null;
+        trace("released");
+    }
+    boolean released() { return closed&&player==null&&output==null; }
+    private void failure() { if(closed||failed)return;failed=true;ui.post(()->{if(!closed)listener.failed(this);}); }
+    @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture surface) { trace("surface_destroyed");if(!closed)failure();return true; }
+    @Override public void onSurfaceTextureSizeChanged(SurfaceTexture surface,int w,int h) { fit();freezeIfReady(); }
+    private void fit() {
+        int w=texture.getWidth(),h=texture.getHeight();if(w<=0||h<=0||videoWidth<=0||videoHeight<=0)return;
+        float scale=Math.min(w/(float)videoWidth,h/(float)videoHeight);
+        Matrix matrix=new Matrix();matrix.setScale(videoWidth*scale/w,videoHeight*scale/h,w/2f,h/2f);texture.setTransform(matrix);
+    }
+}

@@ -41,7 +41,7 @@ for name, size, frequency in [('landscape', '640x360', 440), ('portrait', '360x6
         '-movflags', '+faststart', samples / (name + '.mp4'))
 sources = sorted((home / 'src').rglob('*.java'))
 sources += sorted((home / ('backends/'+args.backend)).rglob('*.java'))
-sources += [repo / ('work/carplay-tv-hook/src/org/tv/douyin/patch/'+name+'.java') for name in ('PlaybackHandoff','PublicPlaybackSource')]
+sources += [repo / ('work/carplay-tv-hook/src/org/tv/douyin/patch/'+name+'.java') for name in ('PlaybackHandoff','PublicPlaybackSource','PlaybackFrameGate')]
 minimum = '23' if args.backend=='media3' else '21'
 manifest = home/'AndroidManifest.xml'
 jars = []

@@ -229,6 +229,38 @@ public final class MediaSourceResolver {
         return Math.min(value.selected.width,value.selected.height)==target;
     }
 
+    static boolean restrictedForPlayer(Object aweme){return aweme==null||restricted(aweme);}
+    static NativePlaybackSource nativePlayerSource(Object aweme,long scope)throws Exception{
+        if(Looper.myLooper()!=Looper.getMainLooper()||restrictedForPlayer(aweme)||!isReadinessScope(scope))return null;
+        Object video=invoke(aweme,"getVideo");if(video==null)return null;Object address=QualityPolicy.selectAddress(video);
+        if(address==null&&QualityPolicy.getQuality(null)==QualityPolicy.AUTO)address=invoke(video,"getProperPlayAddr");
+        return address==null?null:new NativePlaybackSource(aweme,video,address,scope);
+    }
+    static List<NativePlaybackSource> beginNativePlayerWindow(Object pager){
+        List<NativePlaybackSource> before=nativePlaybackWindow(pager);if(before.isEmpty())return before;
+        Object expected=before.get(0).aweme;
+        invalidateWindow(); // Stop former preloads, then bind NEW inputs to the new scope.
+        List<NativePlaybackSource> after=nativePlaybackWindow(pager);
+        return !after.isEmpty()&&after.get(0).aweme==expected?after:java.util.Collections.emptyList();
+    }
+    /** Same-process source window, including ORIGINAL/AUTO models. No header export or API replacement. */
+    static List<NativePlaybackSource> nativePlaybackWindow(Object pager){
+        ArrayList<NativePlaybackSource> result=new ArrayList<>();
+        try{
+            if(pager==null||Looper.myLooper()!=Looper.getMainLooper()||!observeReadinessAccount()||!"androidx.viewpager2.widget.ViewPager2".equals(pager.getClass().getName()))return result;
+            Object adapter=invoke(pager,"getAdapter");Class<?> type=Class.forName("f.b.a.a.a.d.g.n");
+            if(adapter==null||!type.isInstance(adapter)||type.getField("b").get(adapter)!=pager)return result;
+            Object raw=type.getField("a").get(adapter);if(!(raw instanceof List))return result;
+            List<?> rows=(List<?>)raw;int index=((Number)invoke(pager,"getCurrentItem")).intValue();
+            if(index<0||index>=rows.size()||rows.get(index)!=Class.forName("f.b.a.a.a.q0.e.o").getField("b").get(null))return result;
+            long scope=readinessEpoch.get();
+            for(int n=index;n<rows.size()&&result.size()<3;n++){
+                NativePlaybackSource source=nativePlayerSource(rows.get(n),scope);if(source==null)break;result.add(source);
+            }
+        }catch(Exception unavailable){/* Preserve the original player when the first row is unavailable. */}
+        return result;
+    }
+
     /** Snapshot current and contiguous next native rows; no new feed, network request or account export. */
     static List<PublicPlaybackSource> publicPlaybackWindow(Object pager)throws ReflectiveOperationException {
         ArrayList<PublicPlaybackSource> result=new ArrayList<>();
