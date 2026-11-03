@@ -78,6 +78,8 @@ final class NativeExoEngine {
     private Object exo(String name,Class<?>[] types,Object... args){try{return Class.forName(EXO+"ExoPlayer").getMethod(name,types).invoke(player,args);}catch(Exception e){throw new IllegalStateException("Native Exo operation unavailable");}}
     void setVolume(float l,float r){if(player!=null)call("setVolume",new Class<?>[]{float.class},Math.min(l,r));}
     void start(){call("setPlayWhenReady",new Class<?>[]{boolean.class},true);}void pause(){call("setPlayWhenReady",new Class<?>[]{boolean.class},false);}
+    /** Non-blocking: the playback thread releases codecs; the app thread is not held for release(). */
+    void stop(){closed=true;if(player!=null)call("stop",new Class<?>[0]);}
     void release(){closed=true;if(player!=null){call("release",new Class<?>[0]);player=null;}}
     boolean isPlaying(){return (Boolean)call("getPlayWhenReady",new Class<?>[0]);}
     long getCurrentPosition(){return ((Number)call("getCurrentPosition",new Class<?>[0])).longValue();}

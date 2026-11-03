@@ -318,6 +318,7 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
     /** Predict the next already-loaded native row only; no paging or list-wide preparation. */
     private void prewarmNext() {
         View feed = pager.get(); if (feed == null || foreground == null) return;
+        prune(); if (slots.size() >= 2) return; // an old decoder is still stopping; never run three
         try {
             List<?> rows = rows(feed); int index = currentItem(feed);
             if (rows == null || index < 0 || index >= rows.size() || rows.get(index) != foreground.source.aweme || index + 1 >= rows.size()) return;
@@ -553,7 +554,7 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         boolean released = true;
         for (NativeExoSlot slot : new ArrayList<>(slots)) try { slot.release(); } catch (RuntimeException failure) { released = false; }
         prune(); boot = null; foreground = null; foregroundTicket = null; predicted = null;
-        return released && slots.isEmpty();
+        return released;
     }
 
     private void prune() { for (Iterator<NativeExoSlot> i = slots.iterator(); i.hasNext();) if (i.next().released()) i.remove(); }

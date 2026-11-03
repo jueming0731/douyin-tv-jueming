@@ -68,7 +68,7 @@ final class NativeExoSlot implements PlaybackHandoff.Player, TextureView.Surface
             player.prepare(context,source,output,new NativeExoEngine.Events(){
                 public void size(int w,int h){if(!closed){videoWidth=w;videoHeight=h;fit();freezeIfReady();}}
                 public void frame(){if(!closed){trace("rendering_start");gate.decoded();freezeIfReady();}}
-                public void prepared(){if(!closed){trace("prepared_not_frame");prepared=true;player.setVolume(0,0);player.start();freezeIfReady();}}
+                public void prepared(){if(!closed){trace("prepared_not_frame");prepared=true;player.setVolume(0,0);if(ticket==null)player.start();freezeIfReady();}}
                 public void error(int code){trace("error_"+code);failure();}
                 public void ended(){if(!closed&&promoted)ui.post(()->{if(!closed)listener.completed(NativeExoSlot.this);});}
             });
@@ -78,9 +78,18 @@ final class NativeExoSlot implements PlaybackHandoff.Player, TextureView.Surface
         if(closed||promoted)return;
         if(gate.texture(surface.getTimestamp()))freezeIfReady();
     }
+    private boolean announced;
     private void freezeIfReady() {
         if(closed||promoted||!prepared||!gate.ready()||videoWidth<=0||videoHeight<=0||texture.getWidth()<=0||texture.getHeight()<=0)return;
         fit();
+        if(ticket==null) {
+            // Boot (non-prewarmed) playback never pauses at its first frame: a pause/resume
+            // restarts the audio track and is visible as a stall right after the first frame.
+            if(announced)return;announced=true;heldPosition=player.getCurrentPosition();captureDecoration();
+            long frame=gate.frame();trace("boot_first_frame_"+frame);
+            ui.post(()->{if(!closed&&!promoted)listener.ready(this,frame);});
+            return;
+        }
         try {
             player.setVolume(0,0);player.pause();pausedAtFrame=true;
             // A rendering-start callback PLUS a fresh TextureView buffer, never onPrepared.
@@ -118,16 +127,26 @@ final class NativeExoSlot implements PlaybackHandoff.Player, TextureView.Surface
     void audible(boolean value) { if(player!=null&&!closed){player.setVolume(value?1:0,value?1:0);trace(value?"volume_one_requested":"volume_zero_requested");} }
     long position(){return player==null?0:player.getCurrentPosition();}
     void seek(int delta) { try{if(prepared&&!closed)player.seekTo(Math.max(0,Math.min(player.getDuration(),player.getCurrentPosition()+delta)));}catch(RuntimeException error){failure();} }
+    private boolean stopping;
+    /** Terminal and silent at once; decoder teardown runs on Exo's playback thread (stop), and the
+     * cheap final release follows shortly, so a switch never freezes the new first frame on the
+     * UI thread waiting for the old codec. released() stays false until the final release. */
     @Override public void release() {
-        closed=true;gate.close();ui.removeCallbacksAndMessages(null);
+        if(stopping)return;
+        closed=true;stopping=true;gate.close();ui.removeCallbacksAndMessages(null);
+        texture.setSurfaceTextureListener(null);
         if(player!=null){
-            // An errored player may reject volume changes; successful release is authoritative.
             try{player.setVolume(0,0);}catch(RuntimeException ignored){}
-            player.release();player=null;
+            try{player.stop();}catch(RuntimeException ignored){}
         }
-        // If release threw, retain native resources so retry can actually release them.
+        scene.setVisibility(View.INVISIBLE);
+        trace("stopping");
+        ui.postDelayed(this::finalRelease,400);
+    }
+    private void finalRelease() {
+        try{if(player!=null){player.release();player=null;}}catch(RuntimeException failure){player=null;}
         if(output!=null){output.release();output=null;}
-        texture.setSurfaceTextureListener(null);ambient.setImageDrawable(null);
+        ambient.setImageDrawable(null);
         if(scene.getParent() instanceof FrameLayout)((FrameLayout)scene.getParent()).removeView(scene);
         // Let GC reclaim the tiny bitmap: RenderThread may still hold the previous display list.
         background=null;
