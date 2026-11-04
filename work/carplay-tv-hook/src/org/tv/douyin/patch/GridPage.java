@@ -102,6 +102,7 @@ public final class GridPage implements TvUi.Layer {
 
     // views
     private final FrameLayout root;
+    private final CoverBackdrop backdrop;
     private final View avatar, avatarIcon;
     private final TextView title, subtitle, footer;
     private final TvState state;
@@ -224,7 +225,10 @@ public final class GridPage implements TvUi.Layer {
         root.setClipToPadding(false);
         root.setTag("carplay-tv-overlay");
         root.setClickable(true);
-        root.setBackground(TvStyle.page(c, host.tint()));
+        // Focused cover, blurred and dimmed, over the page wash (the backdrop owns both).
+        backdrop = new CoverBackdrop(c);
+        backdrop.setTint(host.tint());
+        root.addView(backdrop, TvStyle.frame(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP));
 
         // ---- header
         LinearLayout head = TvStyle.line(c);
@@ -320,7 +324,7 @@ public final class GridPage implements TvUi.Layer {
 
     @Override public void onOpen() {
         released = false;
-        root.setBackground(TvStyle.page(c, host.tint()));
+        backdrop.setTint(host.tint());
         if (!entered) { entered = true; TvStyle.enter(root, 0f); }
         watchWindowFocus();
         activate(tab);
@@ -330,6 +334,7 @@ public final class GridPage implements TvUi.Layer {
 
     @Override public void onClose() {
         unwatchWindowFocus();
+        backdrop.pause();
         released = true;
         awaitingReturn = false;
         for (Tab t : tabs) {
@@ -548,6 +553,7 @@ public final class GridPage implements TvUi.Layer {
 
     private void updateStatus() {
         Tab t = current();
+        if (t.items.isEmpty()) backdrop.clear();
         if (!t.items.isEmpty()) state.hide();
         else if (t.failed) state.set("cloud_off", "加载失败", "检查网络后重试", "重试", region == R_GRID);
         else if (t.loading || !t.loaded) state.set("hourglass_empty", "正在加载…", null, null, false);
@@ -640,6 +646,7 @@ public final class GridPage implements TvUi.Layer {
     }
 
     private void styleCard(CardHolder h, boolean focused, boolean animate) {
+        if (focused) backdrop.follow(h.cover, h.coverUrl); // also after a tab switch rebinds a focused card
         if (h.focused == focused) return;
         h.focused = focused;
         h.title.setTextColor(focused ? TvStyle.INK : TITLE_IDLE);
@@ -670,7 +677,7 @@ public final class GridPage implements TvUi.Layer {
             if (!hasFocus || released || !awaitingReturn) return;
             awaitingReturn = false;
             // Back from DetailActivity: the native list may have grown there; keep the original card.
-            root.setBackground(TvStyle.page(c, host.tint()));
+            backdrop.setTint(host.tint());
             Tab t = current();
             if (t.history) loadHistory(t);
             adapter.notifyDataSetChanged();
@@ -700,6 +707,7 @@ public final class GridPage implements TvUi.Layer {
         LinearLayout card;
         FrameLayout image;
         View cover;
+        String coverUrl = "";
         TextView badge, title;
         boolean focused;
     }
@@ -790,6 +798,7 @@ public final class GridPage implements TvUi.Layer {
         h.title.setText(text);
         h.badge.setText(badge);
         h.badge.setVisibility(badge.isEmpty() ? View.GONE : View.VISIBLE);
+        h.coverUrl = cover == null ? "" : cover;
         HistoryImages.bind(h.cover, cover, cardW, imageH);
     }
 

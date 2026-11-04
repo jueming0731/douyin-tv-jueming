@@ -133,6 +133,8 @@ public final class SearchPage implements TvUi.Layer {
         MidItem(String text, boolean hot, View view) { this.text = text; this.hot = hot; this.view = view; }
     }
 
+    private CoverBackdrop backdrop;
+
     private static final class Card {
         final Object item; final LinearLayout view; final View image; final TextView title;
         Card(Object item, LinearLayout view, View image, TextView title) { this.item = item; this.view = view; this.image = image; this.title = title; }
@@ -181,7 +183,7 @@ public final class SearchPage implements TvUi.Layer {
 
     @Override public void onOpen() {
         ensureBuilt();
-        root.setBackground(TvStyle.page(c, host.tint()));
+        backdrop.setTint(host.tint());
         history = NativeSearch.history(MAX_TOP_ROWS);
         if (hot == null || hotFailed) loadHot();
         // DetailActivity may have paged further through the shared native model.
@@ -195,6 +197,7 @@ public final class SearchPage implements TvUi.Layer {
     }
 
     @Override public void onClose() {
+        if (backdrop != null) backdrop.pause();
         cancelSuggest();
         exitIme(false);
     }
@@ -268,9 +271,12 @@ public final class SearchPage implements TvUi.Layer {
         built = true;
         root = new FrameLayout(c);
         root.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        root.setBackground(TvStyle.page(c, host.tint()));
         root.setClickable(true);
         root.setClipChildren(false);
+        // Video results lend the page their (blurred) cover; owns the page wash too.
+        backdrop = new CoverBackdrop(c);
+        backdrop.setTint(host.tint());
+        root.addView(backdrop, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         content = new FrameLayout(c);
         content.setClipChildren(false);
         root.addView(content, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -553,6 +559,14 @@ public final class SearchPage implements TvUi.Layer {
         }
         if (resIndex >= cards.size()) resIndex = cards.size() - 1;
         if (column == COL_RES && resIndex >= 0) styleCard(resIndex, true);
+        // Results colour the page before focus reaches them (first video), then follow focus.
+        if (tab != TAB_VIDEO || cards.isEmpty()) backdrop.clear();
+        else if (column != COL_RES || resIndex < 0) followCover(cards.get(0));
+    }
+
+    private void followCover(Card card) {
+        if (backdrop != null && card != null && card.item instanceof NativeSearch.VideoItem)
+            backdrop.follow(card.image, ((NativeSearch.VideoItem) card.item).cover);
     }
 
     private void addCard(Object item) {
@@ -698,6 +712,7 @@ public final class SearchPage implements TvUi.Layer {
         Card card = cards.get(index);
         boolean user = card.item instanceof NativeSearch.UserItem;
         TvStyle.card(card.view, user ? null : card.image, focused);
+        if (focused) followCover(card);
         if (user) {
             GradientDrawable ring = new GradientDrawable();
             ring.setShape(GradientDrawable.OVAL);
