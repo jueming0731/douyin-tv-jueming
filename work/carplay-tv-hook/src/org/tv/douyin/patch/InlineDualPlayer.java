@@ -357,6 +357,7 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         if (closed || !owning()) { ticking = false; return; }
         if (boot != null && SystemClock.uptimeMillis() > bootDeadline) { Log.w(TAG, "boot_timeout"); ticking = false; retryOrFail(boot.source.aweme, "8 秒内没有出画面"); return; }
         NativeExoSlot owner = foreground != null ? foreground : boot;
+        if (owner == null) { ticking = false; return; } // failure pill shown: nothing to tick until a retry boots
         try { owner.source.requireCurrent(); } catch (Exception stale) { ticking = false; retryOrFail(owner.source.aweme, "播放源已过期"); return; }
         if (foreground != null) foreground.refit();
         handOverIfSettled();
@@ -485,6 +486,12 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
             return new QualityPolicy.PlaybackSnapshot((int) Math.min(Integer.MAX_VALUE, slot.position()), (int) Math.min(Integer.MAX_VALUE, slot.duration()), true, p.epoch);
         }
         @Override public boolean paused() { InlineDualPlayer p = p(); return p != null && !p.playing; }
+        @Override public boolean pause() {
+            InlineDualPlayer p = p(); if (p == null || (p.foreground == null && p.boot == null) || !p.playing) return false;
+            p.playing = false; if (p.coordinator != null) p.coordinator.setPlaying(false);
+            if (p.foreground != null) { p.nativeUiTicket = null; p.nativeUi(p.foreground.source.aweme, false); }
+            return true;
+        }
         @Override public boolean toggle() {
             InlineDualPlayer p = p(); if (p == null) return false;
             if (p.foreground == null && p.boot == null) { p.retryFailed(); return true; } // 确定键重试
@@ -542,6 +549,11 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
     private void onHostPaused() {
         if (closed || !owning()) return;
         NativeExoSlot owner = foreground != null ? foreground : boot;
+        if (owner == null) { // failure pill: keep the row so resume re-resolves it, free the container/audio focus
+            Object failed = failedAweme.get();
+            resume = failed == null ? null : new Resume(failed, 0, playing);
+            playSequence++; teardown(); return;
+        }
         long position = foreground != null ? foreground.position() : owner.source.startPositionMs;
         resume = new Resume(owner.source.aweme, position, playing);
         playSequence++; teardown();

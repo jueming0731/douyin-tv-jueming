@@ -127,20 +127,26 @@ public final class LegacyChromeSuppressor {
     private static final int LIVE_TOOLBAR = 0x7f0a1652;
 
     private static final int RULE_NONE = 0, RULE_HIDE = 1, RULE_COLLAPSE = 2, RULE_SIDEBAR = 3;
-    private static final SparseIntArray GLOBAL = new SparseIntArray(), IN_INFO = new SparseIntArray();
+    private static final SparseIntArray GLOBAL = new SparseIntArray(), IN_INFO = new SparseIntArray(), IN_THEATER = new SparseIntArray();
     static {
         // collapse: tab strips the v5 channel list replaces
         for (int id : new int[]{0x7f0a02f2, 0x7f0a0521, 0x7f0a1655, 0x7f0a1032, 0x7f0a155c, 0x7f0a155d}) GLOBAL.put(id, RULE_COLLAPSE);
         // hide: car chrome / touch-only controls
         for (int id : new int[]{0x7f0a133f, 0x7f0a094a, 0x7f0a15e0, 0x7f0a1a24, 0x7f0a1a2a, 0x7f0a09c4,
-                0x7f0a0259, 0x7f0a025a, 0x7f0a1358, 0x7f0a105f, 0x7f0a069f}) GLOBAL.put(id, RULE_HIDE);
+                0x7f0a0259, 0x7f0a025a, 0x7f0a1358, 0x7f0a105f, 0x7f0a069f,
+                0x7f0a006e /* b9 AdAwemeLayout ad end card */, 0x7f0a0af5 /* a39 first-run 滑动查看更多 guide */}) GLOBAL.put(id, RULE_HIDE);
         GLOBAL.put(SIDEBAR, RULE_SIDEBAR);
         for (int id : new int[]{0x7f0a0075, 0x7f0a10d2, 0x7f0a17fe, 0x7f0a1a16, 0x7f0a1a28,
-                0x7f0a023a, 0x7f0a0239, 0x7f0a06a5, 0x7f0a023e, TAG_LAYOUT, FEED_TAG_LAYOUT}) IN_INFO.put(id, RULE_HIDE);
+                0x7f0a023a, 0x7f0a0239, 0x7f0a06a5, 0x7f0a023e, TAG_LAYOUT, FEED_TAG_LAYOUT,
+                0x7f0a127c /* b-c car social column */, 0x7f0a0f0f /* bqe avatar + follow */,
+                0x7f0a1623 /* cvt author name */, 0x7f0a0187 /* jc caption + 展开 */}) IN_INFO.put(id, RULE_HIDE);
+        // 短剧 ImmersivePlayerPanel (layout 0x7f0d0106, root cag): car top bar, transport bar, seekbar, texts, play icon
+        for (int id : new int[]{0x7f0a1664, 0x7f0a022b, 0x7f0a137e, 0x7f0a08c8, 0x7f0a0dc7, 0x7f0a0332}) IN_THEATER.put(id, RULE_HIDE);
     }
+    private static final int THEATER_PANEL = 0x7f0a12d0, DETAIL_LAYOUT = 0x7f0a12d2, DETAIL_BACK = 0x7f0a018c, DETAIL_TITLE = 0x7f0a1631;
 
     // walk context bits
-    private static final int C_INFO = 1, C_AD = 2, C_END = 4, C_UNAVAILABLE = 8, C_IMAGE = 16;
+    private static final int C_INFO = 1, C_AD = 2, C_END = 4, C_UNAVAILABLE = 8, C_IMAGE = 16, C_THEATER = 32;
 
     // class categories
     private static final int K_PLAIN = 0, K_STATUS = 1, K_CAR_STATUS = 2, K_BACK = 4, K_RECYCLER = 8, K_PAGER = 16, K_CONSTRAINT = 32;
@@ -155,6 +161,7 @@ public final class LegacyChromeSuppressor {
     private final WeakReference<Activity> activity;
     private final TvActivities.Kind kind;
     private final boolean ownUi;
+    private final boolean theater;
     private final Map<View, Float> alphas = new WeakHashMap<>();
     private final Map<View, Integer> heights = new WeakHashMap<>();
     private final Map<View, ItemInfo> items = new WeakHashMap<>();
@@ -177,6 +184,7 @@ public final class LegacyChromeSuppressor {
         this.activity = new WeakReference<>(activity);
         this.kind = TvActivities.of(activity);
         this.ownUi = TvActivities.drawsOwnUi(kind);
+        this.theater = TvActivities.isTheater(activity);
     }
 
     public TvActivities.Kind kind() { return kind; }
@@ -304,6 +312,7 @@ public final class LegacyChromeSuppressor {
         ViewGroup group = (ViewGroup) view;
         int childCtx = ctx;
         if (id == ITEM_INFO) childCtx |= C_INFO;
+        if (id == THEATER_PANEL && theater) childCtx |= C_THEATER;
         boolean feedList = (category & K_RECYCLER) != 0 && parentIsPager(group);
         for (int i = 0; i < group.getChildCount(); i++) {
             View child = group.getChildAt(i);
@@ -335,11 +344,20 @@ public final class LegacyChromeSuppressor {
                 || id == UNAVAILABLE_SWIPE || id == UNAVAILABLE_IMAGE)) { hide(view); return true; }
         if ((ctx & C_IMAGE) != 0 && id == IMAGE_BOTTOM) { hide(view); return true; }
         if (kind == TvActivities.Kind.LIVE && id == LIVE_TOOLBAR) { hide(view); return true; }
+        if ((ctx & C_THEATER) != 0 && IN_THEATER.get(id, RULE_NONE) != RULE_NONE) { hide(view); return true; }
+        // DetailActivity: car back arrow jh and hot-spot title cv7 (cai > ConstraintLayout > {jh, cv7});
+        // jh is not a BackView class and its alpha is animated natively, so it is re-hidden every pass.
+        if (kind == TvActivities.Kind.FEED_DETAIL && (id == DETAIL_BACK || id == DETAIL_TITLE) && grandParentId(view) == DETAIL_LAYOUT) { hide(view); return true; }
         if (ownUi && (category & (K_STATUS | K_BACK)) != 0) {
             if ((category & K_CAR_STATUS) != 0) noteStatus(view);
             hide(view); return true;
         }
         return false;
+    }
+
+    private static int grandParentId(View v) {
+        android.view.ViewParent p = v.getParent(); p = p == null ? null : p.getParent();
+        return p instanceof View ? ((View) p).getId() : View.NO_ID;
     }
 
     private int itemContext(View recycler, View item, int ctx) {

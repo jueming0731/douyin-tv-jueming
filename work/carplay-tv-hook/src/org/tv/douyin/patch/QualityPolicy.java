@@ -84,6 +84,8 @@ public final class QualityPolicy {
         PlaybackSnapshot snapshot();
         boolean paused();
         boolean toggle();
+        /** Pause only; never retries a failed row or starts playback. */
+        default boolean pause(){ return !paused() && toggle(); }
         boolean seekBy(int deltaMs);
         boolean seekTo(int millis);
         boolean reloadQuality();
@@ -571,6 +573,8 @@ public final class QualityPolicy {
     }
     public static boolean seekBy(int deltaMs){PlaybackDelegate inline=owner();if(inline!=null)return inline.seekBy(deltaMs);Boolean queued=seekOnNativeThread(false,deltaMs);return queued!=null?queued:seekTo((int)Math.max(0,Math.min((long)Integer.MAX_VALUE,(long)position()+deltaMs)));}
     public static boolean seekTo(int millis){PlaybackDelegate inline=owner();if(inline!=null)return inline.seekTo(millis);Boolean queued=seekOnNativeThread(true,millis);if(queued!=null)return queued;try{int duration=duration();int target=Math.max(0,duration>0?Math.min(duration,millis):millis);Object player=activePlayer();if(player==null)return false;player.getClass().getMethod("seekTo",int.class).invoke(player,target);return true;}catch(Throwable error){log("seek unavailable",error);return false;}}
+    /** Pause without side effects: no retry of a failed in-process row, no start when already paused. */
+    public static boolean pausePlayback(){PlaybackDelegate inline=owner();if(inline!=null)return inline.pause();return !isPaused()&&togglePlayback();}
     public static boolean isPaused(){PlaybackDelegate inline=owner();if(inline!=null)return inline.paused();if(MediaSourceResolver.hasPendingPlay())return MediaSourceResolver.pendingPaused();try{Class<?> c=Class.forName(MANAGER);return Boolean.TRUE.equals(c.getMethod("j").invoke(c.getField("p").get(null)));}catch(Throwable ignored){return false;}}
     public static boolean togglePlayback(){PlaybackDelegate inline=owner();if(inline!=null)return inline.toggle();if(MediaSourceResolver.togglePendingPlayback())return true;try{Class<?> c=Class.forName(MANAGER);Object aweme=c.getField("b").get(null);if(aweme==null)return false;Object manager=c.getField("p").get(null);pendingPauseAid=null;c.getMethod("c",aweme.getClass(),int.class).invoke(manager,aweme,position());return true;}catch(Throwable error){log("play toggle unavailable",error);return false;}}
     /** Call on the UI thread after setQuality. Native Playing/Paused must Stop before accepting Play. */

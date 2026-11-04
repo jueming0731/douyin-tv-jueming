@@ -427,6 +427,12 @@ public final class GridPage implements TvUi.Layer {
             return;
         }
         Object item = t.items.get(Math.max(0, Math.min(t.focus, t.items.size() - 1)));
+        if (item instanceof NativeLists.Card && (t.source == null || !t.source.loaded())) {
+            // Cards kept from the previous visit belong to a released model: wait for this source's own list.
+            if (t.source == null || (!t.source.isLoading() && !t.source.released())) retry(t);
+            host.hint("正在刷新，请稍候");
+            return;
+        }
         Activity activity = host.activity();
         boolean ok;
         if (item instanceof WatchHistory.Entry) ok = WatchHistory.replay(activity, (WatchHistory.Entry) item);

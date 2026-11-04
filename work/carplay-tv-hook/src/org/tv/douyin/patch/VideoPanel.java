@@ -185,7 +185,7 @@ public final class VideoPanel implements TvUi.Layer {
         String first = startIn; startIn = null;
         view = MAIN; focusKey = ""; focusFallback = ""; focusIndex = -1; returnKey = "";
         List<Spec> main = mainSpecs();
-        focusKey = has(main, "like") ? "like" : firstRow(main);
+        focusKey = followChannel && has(main, "only") ? "only" : has(main, "like") ? "like" : firstRow(main); // spec 07: 菜单 → 确定 → 选人
         render(main, true);
         scroll.scrollTo(0, 0);
         if (first != null && !MAIN.equals(first)) {
@@ -214,7 +214,7 @@ public final class VideoPanel implements TvUi.Layer {
                 if (!QUALITY.equals(view) && !PLAYBACK.equals(view) && !ONLY_PERSON.equals(view)) {
                     view = MAIN; snap = now; hadItem = true;
                     List<Spec> main = mainSpecs();
-                    focusKey = has(main, "like") ? "like" : firstRow(main); focusIndex = -1;
+                    focusKey = followChannel && has(main, "only") ? "only" : has(main, "like") ? "like" : firstRow(main); // spec 07: 菜单 → 确定 → 选人 focusIndex = -1;
                     render(main, true); scroll.scrollTo(0, 0);
                     return;
                 }

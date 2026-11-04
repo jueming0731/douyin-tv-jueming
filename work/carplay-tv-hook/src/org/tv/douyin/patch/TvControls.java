@@ -220,6 +220,11 @@ public final class TvControls implements TvUi.Host {
         boolean resetFeed = !prefs.getBoolean("v5_migrated", false);
         if (resetFeed) { edit.putBoolean("v5_migrated", true); changed = true; }
         if (changed) edit.apply();
+        // Native first-run touch guide "滑动查看更多" (SwipeUpGuide2, with a fake pager drag) never fits a remote.
+        try {
+            SharedPreferences tab = activity.getApplicationContext().getSharedPreferences("MainTabPreferences", 0);
+            if (tab.getBoolean("shouldShowSwipeUpGuide2", true)) tab.edit().putBoolean("shouldShowSwipeUpGuide2", false).apply();
+        } catch (Throwable ignored) {}
         if (resetFeed && FeedModes.getMode(activity) != FeedModes.MIXED) {
             try { FeedModes.setMode(activity, FeedModes.MIXED); } catch (Throwable refreshFailed) { Log.w(TAG, "feed mode reset saved; native refresh unavailable"); }
             Log.i(TAG, "v5 migration: feed mode reset to mixed");
@@ -230,8 +235,55 @@ public final class TvControls implements TvUi.Host {
     // Smali entry points
     // =====================================================================================
 
+    /** Activities between onStop and onStart: their 4 Hz tick idles (HOME, input switch, covered). */
+    private static final java.util.Map<Activity, Boolean> STOPPED = new java.util.WeakHashMap<>();
+    private static boolean lifecycleInstalled;
+    private static void installLifecycle(Activity activity) {
+        if (lifecycleInstalled) return;
+        lifecycleInstalled = true;
+        try {
+            activity.getApplication().registerActivityLifecycleCallbacks(new android.app.Application.ActivityLifecycleCallbacks() {
+                @Override public void onActivityStopped(Activity a) { STOPPED.put(a, Boolean.TRUE); }
+                @Override public void onActivityStarted(Activity a) { STOPPED.remove(a); }
+                @Override public void onActivityDestroyed(Activity a) { STOPPED.remove(a); }
+                @Override public void onActivityCreated(Activity a, android.os.Bundle b) {}
+                @Override public void onActivityResumed(Activity a) { STOPPED.remove(a); }
+                @Override public void onActivityPaused(Activity a) {}
+                @Override public void onActivitySaveInstanceState(Activity a, android.os.Bundle b) {}
+            });
+        } catch (Throwable unavailable) { lifecycleInstalled = false; }
+    }
+    private static boolean toastHookInstalled;
+    /** Native toasts (UIUtils.displayToast*, e.g. 收藏成功) go through the shipped, otherwise unused
+     * UIUtils.setToastHook; while a TV host is active they become the v5 top hint instead. */
+    private static void installToastHook() {
+        if (toastHookInstalled) return;
+        toastHookInstalled = true;
+        try {
+            Class<?> hook = Class.forName("com.bytedance.common.utility.UIUtils$ToastHook");
+            Object proxy = java.lang.reflect.Proxy.newProxyInstance(hook.getClassLoader(), new Class<?>[]{hook}, (p, m, a) -> {
+                String name = m.getName();
+                if ("showToast".equals(name) && a != null && a.length >= 3) {
+                    CharSequence text = a[2] instanceof CharSequence ? (CharSequence) a[2] : null;
+                    TvControls host = active;
+                    if (host == null || host.closed || text == null || text.length() == 0) return false;
+                    String value = text.toString();
+                    host.ui.post(() -> { if (!host.closed) host.hint(value); });
+                    return true;
+                }
+                if ("equals".equals(name)) return a != null && a.length == 1 && p == a[0];
+                if ("hashCode".equals(name)) return System.identityHashCode(p);
+                if ("toString".equals(name)) return "TvToastHook";
+                return m.getReturnType() == boolean.class ? Boolean.FALSE : null;
+            });
+            Class.forName("com.bytedance.common.utility.UIUtils").getMethod("setToastHook", hook).invoke(null, proxy);
+        } catch (Throwable unavailable) { Log.w(TAG, "native toast hook unavailable"); }
+    }
+
     public static void install(Activity activity) {
         if (activity == null) return;
+        installToastHook();
+        installLifecycle(activity);
         try { InlineDualPlayer.install(activity); } catch (Throwable error) { Log.w(TAG, "dual player install failed", error); }
         TvControls controller = controller(activity);
         if (controller != null && controller.closed) controller = null;
@@ -456,6 +508,7 @@ public final class TvControls implements TvUi.Host {
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             if (closed || suspended) return;
+            if (STOPPED.containsKey(activity)) { ui.postDelayed(this, 1000); return; } // backgrounded (onStop): idle
             tickCount++;
             try { periodic(); } catch (Throwable error) { Log.w(TAG, "v5 tick failed", error); }
             ui.postDelayed(this, TICK_MS);
@@ -480,6 +533,9 @@ public final class TvControls implements TvUi.Host {
         if (closed || suspended || !attached) return;
         long now = SystemClock.uptimeMillis();
         if (now - lastLayoutPass < LAYOUT_THROTTLE_MS) {
+            // Hiding must land before this traversal draws; only the state sync is coalesced.
+            applySuppressor();
+            if (hud != null) { pagerCache = null; pagerAt = 0; try { hud.suppress(feedPager()); } catch (Throwable ignored) {} }
             if (!layoutPassPosted) { layoutPassPosted = true; ui.postDelayed(layoutPassRunnable, LAYOUT_THROTTLE_MS); }
             return;
         }
@@ -536,7 +592,7 @@ public final class TvControls implements TvUi.Host {
         if (covered && pager != null) {
             if (!coverPaused) {
                 coverPaused = true; resumeOnUncover = false; coverPos = -1;
-                if (!paused() && toggle()) { resumeOnUncover = true; lastCoverToggle = now; }
+                if (!paused() && pauseOnly()) { resumeOnUncover = true; lastCoverToggle = now; }
                 return;
             }
             // The native player may restart by itself when this Activity resumes behind the page.
@@ -545,7 +601,7 @@ public final class TvControls implements TvUi.Host {
             try { s = QualityPolicy.playbackSnapshot(); } catch (Throwable unavailable) { s = null; }
             if (s == null || !s.available) { coverPos = -1; return; }
             if (coverPos >= 0 && s.positionMs > coverPos + 400 && now - lastCoverToggle > 2000 && !paused()) {
-                if (toggle()) { resumeOnUncover = true; lastCoverToggle = now; Log.i(TAG, "paused playback behind a full page"); }
+                if (pauseOnly()) { resumeOnUncover = true; lastCoverToggle = now; Log.i(TAG, "paused playback behind a full page"); }
             }
             coverPos = s.positionMs;
         } else if (coverPaused && !covered) {
@@ -556,13 +612,30 @@ public final class TvControls implements TvUi.Host {
     }
 
     /** CarPlayMainActivity: opaque backdrop over native grid pages and the automatic channel list. */
+    private static int itemCountOf(View pager) {
+        try {
+            Object a = pager.getClass().getMethod("getAdapter").invoke(pager);
+            return a == null ? -1 : ((Number) a.getClass().getMethod("getItemCount").invoke(a)).intValue();
+        } catch (Throwable t) { return -1; }
+    }
+    /** Empty native feed whose (hidden) native status view reached a final empty/error state. */
+    private boolean deadFeed(View pager) {
+        if (pager == null || suppressor == null || itemCountOf(pager) != 0) return false;
+        int s = suppressor.nativeStatus();
+        return s == LegacyChromeSuppressor.STATUS_EMPTY || s == LegacyChromeSuppressor.STATUS_ERROR;
+    }
+
     private void syncMain(View pager, boolean focus, long now, boolean periodic) {
+        // An empty feed showing the native empty/error state is treated as no feed: our backdrop and
+        // the channel list replace the hidden native status view instead of a black screen.
+        boolean dead = deadFeed(pager);
+        if (dead) pager = null;
         ChannelDirectory directory = channelList == null ? null : channelList.directory();
         boolean context = false;
         try { context = directory != null && directory.feedContext(); } catch (Throwable ignored) {}
         if (pager != null || !context) feedMissingSince = 0;
         else if (feedMissingSince == 0) feedMissingSince = now;
-        boolean missing = pager == null && context && feedMissingSince != 0 && now - feedMissingSince > FEED_MISSING_MS;
+        boolean missing = dead || pager == null && context && feedMissingSince != 0 && now - feedMissingSince > FEED_MISSING_MS;
         boolean nowNonFeed = pager == null && (!context || missing);
         if (nowNonFeed && !nonFeed) nonFeedSince = now;
         nonFeed = nowNonFeed;
@@ -574,7 +647,7 @@ public final class TvControls implements TvUi.Host {
         boolean pending = false;
         try { pending = (directory != null && directory.pending()) || LiveEntry.pending(); } catch (Throwable ignored) {}
         if (pending || now - nonFeedSince < NON_FEED_GRACE_MS) return;
-        if (missing) hint(ChannelDirectory.EMPTY_HINT);
+        if (missing) hint(dead && suppressor.nativeStatus() == LegacyChromeSuppressor.STATUS_ERROR ? "网络异常，换个频道试试" : ChannelDirectory.EMPTY_HINT);
         open(channelList);
     }
 
@@ -1217,6 +1290,7 @@ public final class TvControls implements TvUi.Host {
         togglePause(pager);
     }
 
+    private static boolean pauseOnly() { try { return QualityPolicy.pausePlayback(); } catch (Throwable unavailable) { return false; } }
     private static boolean toggle() { try { return QualityPolicy.togglePlayback(); } catch (Throwable unavailable) { return false; } }
     private static boolean paused() { try { return QualityPolicy.isPaused(); } catch (Throwable unavailable) { return false; } }
 
@@ -1243,7 +1317,7 @@ public final class TvControls implements TvUi.Host {
             int count = ((Number) adapter.getClass().getMethod("getItemCount").invoke(adapter)).intValue();
             int next = now + delta;
             if (next < 0) { hint("已经是第一条"); return; }
-            if (next >= count) { hint("正在加载更多"); return; }
+            if (next >= count) { hint(count == 0 ? ChannelDirectory.EMPTY_HINT : "正在加载更多"); return; }
             long sequence = ++switchSequence, started = SystemClock.uptimeMillis();
             Log.i(TAG, "remoteSwitch=begin seq=" + sequence + " from=" + now + " to=" + next + " eventAgeMs=" + Math.max(0, started - eventTime));
             // Dual playback keeps the native slide: both videos follow their pages, handoff on settle.

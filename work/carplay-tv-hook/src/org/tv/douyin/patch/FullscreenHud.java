@@ -607,6 +607,9 @@ public final class FullscreenHud {
         }
     }
 
+    /** Native suppression only (no rebinding): safe to run on every layout pass before the frame draws. */
+    void suppress(View pager) { if (!released && pager != null && main()) { try { suppressNative(pager); } catch (Throwable ignored) {} } }
+
     private void suppressNative(View pager) {
         ensurePreDraw(pager);
         if (!(pager instanceof ViewGroup)) return;
@@ -630,6 +633,13 @@ public final class FullscreenHud {
             if (s.hideInfo && !hideInfo) s.restoreInfo();
             s.hideInfo = hideInfo;
             s.enforce();
+        }
+        if (suppressed.size() > pages.getChildCount() + 4) {
+            for (java.util.Iterator<Map.Entry<View, Suppressed>> it = suppressed.entrySet().iterator(); it.hasNext();) {
+                Map.Entry<View, Suppressed> e = it.next();
+                View item = e.getKey();
+                if (item == null || item.getParent() != recycler) { try { e.getValue().restore(false); } catch (Throwable ignored) {} it.remove(); }
+            }
         }
     }
 
@@ -857,7 +867,7 @@ public final class FullscreenHud {
         boolean chrome = content && !clean;
         boolean progress = visible && hasFeed && progressMode != PROGRESS_HIDDEN;
         setVis(rail, chrome);
-        setVis(caption, chrome);
+        setVis(caption, chrome && !progress); // the bottom progress bar takes the caption's band
         setVis(gradient, chrome || progress);
         setVis(progressBox, progress);
         boolean pausedBadge = progress && progressMode == PROGRESS_PAUSED;

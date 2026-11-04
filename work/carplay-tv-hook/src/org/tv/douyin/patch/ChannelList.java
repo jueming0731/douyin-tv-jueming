@@ -195,7 +195,7 @@ public final class ChannelList implements TvUi.Layer {
             host.close(this);
             boolean shown = false;
             try { shown = host.requireLogin(); } catch (Throwable ignored) {}
-            if (!shown) NativeAccount.open(activity);
+            if (!shown) host.openPage("profile"); // already logged in: our 我的, never the native car page
             return;
         }
         if (focus >= rows.size()) return;

@@ -160,7 +160,7 @@ public final class LiveRoom {
     private Object lastFragment, lastDataCenter, lastPage;
     private long lastRoomId = Long.MIN_VALUE;
     private int lastIndex = Integer.MIN_VALUE, tick;
-    private long followDeadline;
+    private long followDeadline, followRoomId;
     private String boundAvatar = "";
 
     public LiveRoom(TvUi.Host host) {
@@ -284,11 +284,12 @@ public final class LiveRoom {
             lastDataCenter = dc;
             if (!danmaku) put(dc, KEY_TEXT_VISIBLE, Boolean.FALSE);
         }
-        if (changed || tick % 4 == 0) applyChrome(fragment, page);
+        applyChrome(fragment, page); // every refresh: native re-shows its widgets on room switch
         if (infoShown) bind(snapshot());
         if (followDeadline != 0) {
             Snapshot s = snapshot();
-            if (s.followKnown && s.following) { followDeadline = 0; host.hint("已关注"); }
+            if (!s.available || s.roomId != followRoomId) { followDeadline = 0; } // room changed: never judge another room
+            else if (s.followKnown && s.following) { followDeadline = 0; host.hint("已关注"); }
             else if (SystemClock.uptimeMillis() > followDeadline) { followDeadline = 0; host.hint("关注没有成功，请稍后再试"); }
         }
     }
@@ -421,12 +422,13 @@ public final class LiveRoom {
         boolean sent;
         try { sent = target.performClick(); } catch (Throwable failed) { sent = false; }
         if (!sent) { host.hint("暂时无法关注"); return false; }
+        followRoomId = snapshot().roomId;
         followDeadline = SystemClock.uptimeMillis() + FOLLOW_VERIFY_MS;
         return true;
     }
 
     /** True while a 关注 click is waiting for the native follow state. */
-    public boolean followPending() { return followDeadline != 0; }
+    public boolean followPending() { return followDeadline != 0 && snapshot().roomId == followRoomId; }
 
     /** Rows for the MENU panel, in order; only actions with a native mechanism are listed. */
     public List<Row> panelRows() {
