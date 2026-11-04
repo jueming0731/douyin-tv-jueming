@@ -24,19 +24,19 @@ public final class TvStyle {
     private TvStyle() {}
 
     // ---- colours
-    public static final int INK = 0xffffffff, MUTED = 0xffaab2c3, FAINT = 0xff7f889a;
+    public static final int INK = 0xfff5f6f8, MUTED = 0xffa4abb8, FAINT = 0xff6e7685, ICON_IDLE = 0xffb4bac6;
     public static final int BRAND = 0xfffe2c55, FOCUS_FILL = 0xffffffff, FOCUS_INK = 0xff0b0d12;
     public static final int SHEET_BASE = 0x9e161924;      // ~62% dark
     public static final int SHEET_BORDER = 0x1affffff;
-    public static final int ROW_IDLE = 0x00000000, ROW_SOFT = 0x14ffffff, ROW_SELECTED = 0x29ffffff;
+    public static final int ROW_IDLE = 0x00000000, ROW_SOFT = 0x12ffffff, ROW_SELECTED = 0x1fffffff;
     public static final int SCRIM = 0x38000000, SCRIM_STRONG = 0x99000000;
     public static final int PAGE_BG = 0xff0b0d13;
     /** Default tint when no frame colour is known (blue-grey). */
-    public static final int DEFAULT_TINT = 0xff465c8c;
+    public static final int DEFAULT_TINT = 0xff3a4150;
 
     // ---- geometry (1080p pixels)
-    public static final int SAFE_X = 96, SAFE_Y = 54, FLOAT_GAP = 40, SHEET_RADIUS = 40;
-    public static final int RIGHT_PANEL_W = 600, LEFT_LIST_W = 500, ROW_H = 68, ROW_RADIUS = 22;
+    public static final int SAFE_X = 96, SAFE_Y = 54, FLOAT_GAP = 40, SHEET_RADIUS = 32;
+    public static final int RIGHT_PANEL_W = 600, LEFT_LIST_W = 500, ROW_H = 68, ROW_RADIUS = 14, CARD_RADIUS = 20;
     public static final int TEXT_BODY = 24, TEXT_ROW = 28, TEXT_TITLE = 32, TEXT_HEAD = 40;
     public static final long IN_MS = 180, OUT_MS = 150;
 
@@ -57,7 +57,12 @@ public final class TvStyle {
         v.setTextColor(color);
         v.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(c, size));
         v.setIncludeFontPadding(false);
-        if (bold) v.getPaint().setFakeBoldText(true);
+        if (bold) {
+            // Fake bold smears small CJK glyphs on a TV: only headings (>= 30px) get it; smaller
+            // emphasis uses the system medium face (Latin/digits) and relies on colour for hierarchy.
+            if (size >= 30) v.getPaint().setFakeBoldText(true);
+            else v.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+        }
         v.setSingleLine(false);
         v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         return v;
@@ -67,20 +72,26 @@ public final class TvStyle {
     public static TextView icon(Context c, String name, int size, int color) {
         TextView v = TvTheme.icon(c, name, size);
         v.setTextColor(color);
+        v.setTag("icon");
         return v;
     }
 
-    /** Floating translucent sheet: video-colour tint fading into dark glass, hairline border. */
+    /** Floating sheet: neutral dark glass, a faint wash of the video colour from the top-left,
+     * and a hairline edge. Calm and neutral so content, not chrome, carries the colour. */
     public static Drawable sheet(Context c, int tint, int radius) {
         int r = Color.red(tint), g = Color.green(tint), b = Color.blue(tint);
-        // Tint carried through the whole sheet (top-left strongest, never fading to flat black).
-        GradientDrawable base = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{Color.argb(176, mix(r, 30, .35f), mix(g, 34, .35f), mix(b, 48, .35f)),
-                          Color.argb(168, mix(r, 22, .72f), mix(g, 25, .72f), mix(b, 36, .72f)),
-                          Color.argb(176, mix(r, 14, .86f), mix(g, 16, .86f), mix(b, 24, .86f))});
-        base.setCornerRadius(px(c, radius));
-        base.setStroke(Math.max(1, px(c, 1.5f)), SHEET_BORDER);
-        return base;
+        float rad = px(c, radius);
+        GradientDrawable base = new GradientDrawable();
+        base.setColor(Color.argb(222, 16, 18, 23));
+        base.setCornerRadius(rad);
+        GradientDrawable wash = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.argb(70, r, g, b), Color.argb(18, r, g, b), Color.argb(0, r, g, b)});
+        wash.setCornerRadius(rad);
+        GradientDrawable edge = new GradientDrawable();
+        edge.setColor(0x00000000);
+        edge.setCornerRadius(rad);
+        edge.setStroke(Math.max(1, px(c, 1.5f)), 0x17ffffff);
+        return new LayerDrawable(new Drawable[]{base, wash, edge});
     }
 
     private static int mix(int value, int toward, float amount) { return Math.round(value + (toward - value) * amount); }
@@ -94,14 +105,11 @@ public final class TvStyle {
 
     public static GradientDrawable pill(Context c, int color) { return round(c, color, 999); }
 
-    /** Background of a translucent full-page (grid/search/login): blurred-looking colour wash. */
+    /** Full-page background: opaque neutral near-black with a faint video-colour corner. */
     public static Drawable page(Context c, int tint) {
         int r = Color.red(tint), g = Color.green(tint), b = Color.blue(tint);
-        // Fully opaque: a full page must never let a native page show through.
-        GradientDrawable wash = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{Color.rgb(mix(r, 12, .45f), mix(g, 14, .45f), mix(b, 20, .45f)),
-                          Color.rgb(mix(r, 12, .8f), mix(g, 14, .8f), mix(b, 20, .8f)), 0xff090b10});
-        return wash;
+        return new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.rgb(mix(r, 14, .78f), mix(g, 15, .78f), mix(b, 19, .78f)), 0xff0d0e12, 0xff09090c});
     }
 
     /** Row focus: white fill + dark ink + lift; selected rows a soft fill; idle transparent. */
@@ -109,9 +117,9 @@ public final class TvStyle {
         Context c = row.getContext();
         row.setBackground(round(c, focused ? FOCUS_FILL : selected ? ROW_SELECTED : ROW_IDLE, ROW_RADIUS));
         tintTexts(row, focused ? FOCUS_INK : INK);
-        float s = focused ? 1.03f : 1f;
+        float s = focused ? 1.02f : 1f;
         if (row.getScaleX() != s) { row.animate().cancel(); row.animate().scaleX(s).scaleY(s).setDuration(IN_MS).setInterpolator(EASE).start(); }
-        row.setElevation(focused ? px(c, 12) : 0);
+        row.setElevation(focused ? px(c, 10) : 0);
     }
 
     /** Card focus (grid): white ring around the image, 8% scale, lift. */
@@ -122,7 +130,7 @@ public final class TvStyle {
         card.animate().scaleX(s).scaleY(s).translationY(focused ? -px(c, 6) : 0).setDuration(IN_MS).setInterpolator(EASE).start();
         if (image != null) {
             GradientDrawable ring = new GradientDrawable();
-            ring.setCornerRadius(px(c, 30));
+            ring.setCornerRadius(px(c, CARD_RADIUS));
             ring.setColor(0x00000000);
             if (focused) ring.setStroke(px(c, 5), FOCUS_FILL);
             image.setForeground(ring);
@@ -136,6 +144,7 @@ public final class TvStyle {
             TextView t = (TextView) view;
             Object tag = t.getTag();
             if ("muted".equals(tag)) t.setTextColor(color == FOCUS_INK ? 0xff4a5160 : MUTED);
+            else if ("icon".equals(tag)) t.setTextColor(color == FOCUS_INK ? FOCUS_INK : ICON_IDLE);
             else if (!"keep".equals(tag)) t.setTextColor(color);
             return;
         }

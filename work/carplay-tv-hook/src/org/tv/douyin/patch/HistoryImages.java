@@ -6,8 +6,8 @@ public final class HistoryImages {
  private static final Map<View,String> bindings=new WeakHashMap<>();
  private HistoryImages(){}
  public static View create(Context context){
-  try{View view=(View)Class.forName("com.ss.android.ugc.aweme.base.ui.RemoteImageView").getConstructor(Context.class).newInstance(context);view.setBackgroundColor(0xff242833);return view;}
-  catch(ReflectiveOperationException|RuntimeException missing){ImageView fallback=new ImageView(context);fallback.setScaleType(ImageView.ScaleType.CENTER_CROP);fallback.setBackgroundColor(0xff242833);return fallback;}
+  try{View view=(View)Class.forName("com.ss.android.ugc.aweme.base.ui.RemoteImageView").getConstructor(Context.class).newInstance(context);view.setBackgroundColor(0xff1c1e24);return view;}
+  catch(ReflectiveOperationException|RuntimeException missing){ImageView fallback=new ImageView(context);fallback.setScaleType(ImageView.ScaleType.CENTER_CROP);fallback.setBackgroundColor(0xff1c1e24);return fallback;}
  }
  public static void bind(View view,String url,int width,int height){
   String value=url==null?"":url,key=value+"\n"+width+"x"+height;if(key.equals(bindings.get(view)))return;

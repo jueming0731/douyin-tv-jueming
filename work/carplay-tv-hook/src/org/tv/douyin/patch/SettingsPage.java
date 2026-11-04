@@ -77,7 +77,7 @@ public final class SettingsPage implements TvUi.Layer {
     public static final String ABOUT_PREFIX = "抖音tv版 for 决明";
 
     private static final int SHEET_W = 880, PAD_V = 44, PAD_H = 40, EDGE = 12, ROW_GAP = 6, SUB_H = 58;
-    private static final int TITLE_GAP = 20, VIEWPORT_PAD = 8, SHEET_MAX = 1080 - 2 * TvStyle.SAFE_Y;
+    private static final int TITLE_GAP = 30, VIEWPORT_PAD = 8, SHEET_MAX = 1080 - 2 * TvStyle.SAFE_Y;
     private static final int[] QUALITY_VALUES = {QualityPolicy.MAX, QualityPolicy.QHD, QualityPolicy.FULL_HD, QualityPolicy.HD, QualityPolicy.AUTO};
     private static final String[] QUALITY_LABELS = {"最高可用", "2K", "1080P", "720P", "自动"};
 
@@ -126,7 +126,7 @@ public final class SettingsPage implements TvUi.Layer {
         TextView title = TvStyle.text(c, "设置", TvStyle.TEXT_HEAD, TvStyle.INK, true);
         title.setSingleLine(true);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        titleParams.leftMargin = px(EDGE);
+        titleParams.leftMargin = px(EDGE + 22);
         titleParams.topMargin = px(VIEWPORT_PAD);
         titleParams.bottomMargin = px(TITLE_GAP - VIEWPORT_PAD);
         content.addView(title, titleParams);

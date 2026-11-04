@@ -2,6 +2,12 @@ package org.tv.douyin.patch;
 
 import android.app.Activity;
 import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
+import android.graphics.Shader;
 import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -26,13 +32,13 @@ import java.util.List;
  * {@link TvUi.Host#requireLogin()}.
  */
 public final class ChannelList implements TvUi.Layer {
-    private static final int ROW_H = 60, ROW_GAP = 4, EDGE = 10, AVATAR = 56;
+    private static final int ROW_H = 60, ROW_GAP = 4, EDGE = 10, AVATAR = 56, FADE = 56;
 
     private final TvUi.Host host;
     private final ChannelDirectory directory;
     private final ExitDialog exitDialog;
     private final FrameLayout root, sheet, viewport;
-    private final View dim, fade;
+    private final View dim;
     private final LinearLayout header, list, footer;
     private final FrameLayout avatarBox;
     private final View avatar;
@@ -100,7 +106,23 @@ public final class ChannelList implements TvUi.Layer {
 
         // The list is measured with its full content height (a plain FrameLayout would cap a
         // wrap_content child at the viewport height, so rows below the fold could never scroll in).
+        // Rows that continue past an edge fade out with an alpha mask (not a colour block), so the
+        // cut never shows a hard line or an orphaned group label against the tinted sheet.
         viewport = new FrameLayout(c) {
+            private final Paint mask = new Paint();
+            { mask.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_OUT)); }
+            @Override protected void dispatchDraw(Canvas canvas) {
+                View content = getChildCount() > 0 ? getChildAt(0) : null;
+                int w = getWidth(), h = getHeight(), f = TvStyle.px(getContext(), FADE);
+                float ty = content == null ? 0 : content.getTranslationY();
+                boolean above = content != null && ty < -1, below = content != null && content.getHeight() + ty > h + 1;
+                if ((!above && !below) || h <= 3 * f) { super.dispatchDraw(canvas); return; }
+                int save = canvas.saveLayer(0, 0, w, h, null);
+                super.dispatchDraw(canvas);
+                if (below) { mask.setShader(new LinearGradient(0, h - f, 0, h, 0x00000000, 0xff000000, Shader.TileMode.CLAMP)); canvas.drawRect(0, h - f, w, h, mask); }
+                if (above) { mask.setShader(new LinearGradient(0, 0, 0, f, 0xff000000, 0x00000000, Shader.TileMode.CLAMP)); canvas.drawRect(0, 0, w, f, mask); }
+                canvas.restoreToCount(save);
+            }
             @Override protected void measureChildWithMargins(View child, int wSpec, int wUsed, int hSpec, int hUsed) {
                 ViewGroup.LayoutParams lp = child.getLayoutParams();
                 int w = getChildMeasureSpec(wSpec, getPaddingLeft() + getPaddingRight() + wUsed, lp.width);
@@ -119,9 +141,6 @@ public final class ChannelList implements TvUi.Layer {
         viewport.addOnLayoutChangeListener(settle);
         list.addOnLayoutChangeListener(settle);
 
-        fade = new View(c);
-        fade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0x000e1018, 0xb30e1018}));
-        fade.setVisibility(View.GONE); // rows are clipped cleanly at the viewport edge; no banded fade block
         // 搜索 / 我的 / 设置 / 退出 stay pinned below the scrolling channels, always visible.
         footer = TvStyle.column(c);
         footer.setPadding(TvStyle.px(c, EDGE), 0, TvStyle.px(c, EDGE), TvStyle.px(c, EDGE));
@@ -344,9 +363,5 @@ public final class ChannelList implements TvUi.Layer {
         updateFade();
     }
 
-    private void updateFade() {
-        int viewportH = viewport.getHeight(), contentH = list.getHeight();
-        boolean more = viewportH > 0 && contentH - offset > viewportH + 1;
-        fade.setVisibility(more || viewportH <= 0 ? View.VISIBLE : View.INVISIBLE);
-    }
+    private void updateFade() { viewport.invalidate(); }
 }

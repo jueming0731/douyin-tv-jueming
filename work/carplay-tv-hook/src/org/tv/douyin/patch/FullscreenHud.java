@@ -51,7 +51,7 @@ import java.util.WeakHashMap;
  * red filled when liked, favourite white filled when favourited, counts re-read every refresh.</li>
  * <li>bottom-left caption (left 96, bottom 72, 760 wide): "@nickname" 34 bold, description 28 (max 2
  * lines; fades to one line 3 s after playback of a new item starts, back to 2 lines while paused or
- * {@link #setExpanded(boolean) expanded}), "♪ music" 24; plus a 380px bottom gradient.</li>
+ * {@link #setExpanded(boolean) expanded}), music note icon + music 24; plus a 380px bottom gradient.</li>
  * <li>pause badge top-left and the thick progress bar with big mm:ss times at the bottom (02).</li>
  * <li>central like burst + top chip, the bottom-right key hint, the one-time long-press hint, the
  * follow avatar strip and the "只看 @某某" pill.</li>
@@ -146,7 +146,7 @@ public final class FullscreenHud {
     private final Handler ui;
     private final FrameLayout root;
     private final View gradient;
-    private final LinearLayout caption, rail, topLeft, progressBox, strip, keyHint;
+    private final LinearLayout caption, musicRow, rail, topLeft, progressBox, strip, keyHint;
     private final TextView name, desc, music, badge, liveLabel, likeIcon, likeCount, commentIcon, commentCount, favIcon, favCount;
     private final TextView onlyBadge, posText, durText, tip, burst, chip;
     private final FrameLayout avatarBox, ringFrame;
@@ -199,11 +199,16 @@ public final class FullscreenHud {
         name.setSingleLine(true); name.setEllipsize(TextUtils.TruncateAt.END);
         desc = shadow(TvStyle.text(c, "", 28, 0xebffffff, false));
         desc.setMaxLines(2); desc.setEllipsize(TextUtils.TruncateAt.END);
+        desc.setLineSpacing(px(6), 1f);
         music = shadow(TvStyle.text(c, "", 24, 0xb3ffffff, false));
         music.setSingleLine(true); music.setEllipsize(TextUtils.TruncateAt.END);
+        musicRow = TvStyle.line(c);
+        TextView note = shadow(TvStyle.icon(c, "music_note", 26, 0xb3ffffff));
+        musicRow.addView(note, new LinearLayout.LayoutParams(-2, -2));
+        musicRow.addView(music, margins(new LinearLayout.LayoutParams(0, -2, 1f), 6, 0, 0, 0));
         caption.addView(name, new LinearLayout.LayoutParams(-1, -2));
         caption.addView(desc, margins(new LinearLayout.LayoutParams(-1, -2), 0, 10, 0, 0));
-        caption.addView(music, margins(new LinearLayout.LayoutParams(-1, -2), 0, 10, 0, 0));
+        caption.addView(musicRow, margins(new LinearLayout.LayoutParams(-1, -2), 0, 12, 0, 0));
         FrameLayout.LayoutParams cap = TvStyle.frame(px(760), -2, Gravity.BOTTOM | Gravity.START);
         cap.leftMargin = px(TvStyle.SAFE_X); cap.bottomMargin = px(72);
         root.addView(caption, cap);
@@ -385,6 +390,21 @@ public final class FullscreenHud {
         return null;
     }
 
+    /** Glues every "#话题" token with WORD JOINERs so a line break never splits "#" from its name. */
+    static String keepTags(String text) {
+        if (text == null || text.indexOf('#') < 0) return text;
+        StringBuilder out = new StringBuilder(text.length() + 16);
+        boolean inTag = false;
+        for (int i = 0; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if (ch == '#') inTag = true;
+            else if (Character.isWhitespace(ch)) inTag = false;
+            else if (inTag && !Character.isLowSurrogate(ch)) out.append('\u2060');
+            out.append(ch);
+        }
+        return out.toString();
+    }
+
     /** true: keep the description at 2 lines (panel open etc.). false: back to the automatic 3 s fade. */
     public void setExpanded(final boolean expanded) {
         if (!main()) { ui.post(new Runnable() { @Override public void run() { setExpanded(expanded); } }); return; }
@@ -558,6 +578,8 @@ public final class FullscreenHud {
         if (!main()) { ui.post(new Runnable() { @Override public void run() { setClean(value); } }); return; }
         if (released || clean == value) return;
         clean = value;
+        // A right panel (or clean screen) owns the bottom-right corner: the key hint never shows through.
+        if (value) { ui.removeCallbacks(keyHintTimeout); keyHint.animate().cancel(); keyHint.setVisibility(View.GONE); keyHint.setAlpha(1f); }
         applyVisibility();
     }
 
@@ -784,10 +806,10 @@ public final class FullscreenHud {
         if (info == null) return;
         setText(name, info.nick.isEmpty() ? "" : "@" + info.nick);
         name.setVisibility(info.nick.isEmpty() ? View.GONE : View.VISIBLE);
-        setText(desc, info.desc);
+        setText(desc, keepTags(info.desc));
         desc.setVisibility(info.desc.isEmpty() ? View.GONE : View.VISIBLE);
-        setText(music, info.music.isEmpty() ? "" : "♪ " + info.music);
-        music.setVisibility(info.music.isEmpty() ? View.GONE : View.VISIBLE);
+        setText(music, info.music);
+        musicRow.setVisibility(info.music.isEmpty() ? View.GONE : View.VISIBLE);
 
         avatarBox.setVisibility(info.hasAuthor ? View.VISIBLE : View.GONE);
         if (previous == null || !info.avatarUrl.equals(previous.avatarUrl)) HistoryImages.bind(avatar, info.avatarUrl, px(84), px(84));

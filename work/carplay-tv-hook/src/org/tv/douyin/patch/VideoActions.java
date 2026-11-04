@@ -284,6 +284,11 @@ public final class VideoActions {
         placeholder.setShape(GradientDrawable.OVAL);
         placeholder.setColor(0xff2a2f3d);
         view.setBackground(placeholder);
+        // Always a circle, whatever rounding the native image hierarchy applies.
+        view.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override public void getOutline(View v, android.graphics.Outline outline) { outline.setOval(0, 0, v.getWidth(), v.getHeight()); }
+        });
+        view.setClipToOutline(true);
         view.setFocusable(false);
         view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         return view;

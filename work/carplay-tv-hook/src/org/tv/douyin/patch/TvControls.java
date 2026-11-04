@@ -152,6 +152,7 @@ public final class TvControls implements TvUi.Host {
 
     private FrameLayout overlay;
     private View backdrop;
+    private VideoMatte matte;
     private TextView hintView, specialView;
     private LegacyChromeSuppressor suppressor;
     private FullscreenHud hud;
@@ -422,6 +423,9 @@ public final class TvControls implements TvUi.Host {
         backdrop.setVisibility(View.GONE);
         backdrop.setClickable(true);
         overlay.addView(backdrop, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        matte = new VideoMatte(activity);
+        overlay.addView(matte, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        viewport.frame = matte::frame;
 
         if (kind != TvActivities.Kind.LOGIN) suppressor = new LegacyChromeSuppressor(activity);
         if (feedKind()) {
@@ -578,12 +582,19 @@ public final class TvControls implements TvUi.Host {
             QualityPolicy.setSourceUpgradeVisible(visible);
             if (visible && prepareWindow) { try { MediaSourceResolver.prepareVisibleWindow(pager); } catch (Throwable ignored) {} }
         }
-        // Right panel: video shrinks to the left of the 600px sheet (+40px gap).
+        // Right panel: the video floats left (40px margin), 40px clear of the 600px sheet, inside a
+        // rounded matte that covers the native window background around it.
+        boolean framed = false;
         if (shrink && !covered && pager != null) {
             View root = root();
             View target = shrinkTarget(pager);
-            if (root != null && target != null) viewport.show(target, root.getWidth(), root.getHeight(), px(TvStyle.RIGHT_PANEL_W + TvStyle.FLOAT_GAP), true);
+            if (root != null && target != null) {
+                viewport.show(target, root.getWidth(), root.getHeight(), px(TvStyle.RIGHT_PANEL_W + 2 * TvStyle.FLOAT_GAP), px(TvStyle.FLOAT_GAP), true);
+                if (matte != null) matte.show(target, tint());
+                framed = true;
+            }
         } else viewport.hide(true);
+        if (!framed && matte != null) matte.hide();
         syncCoverPause(covered, pager, focus, now);
         if (kind == TvActivities.Kind.MAIN) syncMain(pager, focus, now, periodic);
         else if (backdrop != null) backdrop.setVisibility(cover != null ? View.VISIBLE : View.GONE);
@@ -1440,15 +1451,19 @@ public final class TvControls implements TvUi.Host {
     /**
      * Compositor-only left viewport (scale + translation with zero pivot) for a right panel; never
      * resizes or recreates the decoder surface. Same math as the former RightViewport: factor
-     * clamp(.5..1, (width-drawer)/width), left-aligned, vertically centred, exact restore.
+     * clamp(.5..1, (width-drawer-left)/width), left margin, vertically centred, exact restore.
      */
     private static final class Viewport {
         private View target;
         private float sx, sy, pivotX, pivotY, tx, ty;
-        private int width, height, drawer, generation;
+        private int width, height, drawer, left, generation;
         private boolean shown;
+        /** Per-frame callback while the viewport moves (the matte follows the video). */
+        Runnable frame;
 
-        void show(View content, int width, int height, int drawer, boolean animate) {
+        private void frame() { if (frame != null) try { frame.run(); } catch (Throwable ignored) {} }
+
+        void show(View content, int width, int height, int drawer, int left, boolean animate) {
             if (content == null || width <= 0 || height <= 0) return;
             boolean targetChanged = content != target;
             if (targetChanged) {
@@ -1457,11 +1472,11 @@ public final class TvControls implements TvUi.Host {
                 sx = content.getScaleX(); sy = content.getScaleY(); pivotX = content.getPivotX(); pivotY = content.getPivotY();
                 tx = content.getTranslationX(); ty = content.getTranslationY();
             }
-            boolean changed = targetChanged || !shown || this.width != width || this.height != height || this.drawer != drawer;
-            shown = true; this.width = width; this.height = height; this.drawer = drawer;
+            boolean changed = targetChanged || !shown || this.width != width || this.height != height || this.drawer != drawer || this.left != left;
+            shown = true; this.width = width; this.height = height; this.drawer = drawer; this.left = left;
             if (!changed) return;
-            float factor = factor(width, drawer);
-            float x = (target.getLeft() + tx + pivotX * (1 - sx)) * factor - target.getLeft();
+            float factor = factor(width, drawer + left);
+            float x = left + (target.getLeft() + tx + pivotX * (1 - sx)) * factor - target.getLeft();
             float y = height * (1 - factor) / 2 + (target.getTop() + ty + pivotY * (1 - sy)) * factor - target.getTop();
             ++generation;
             target.animate().cancel();
@@ -1469,8 +1484,9 @@ public final class TvControls implements TvUi.Host {
             target.setTranslationY(target.getTranslationY() + target.getPivotY() * (1 - target.getScaleY()));
             target.setPivotX(0); target.setPivotY(0);
             if (animate && TvStyle.animationsEnabled() && target.isAttachedToWindow())
-                target.animate().scaleX(sx * factor).scaleY(sy * factor).translationX(x).translationY(y).setDuration(TvStyle.IN_MS).setInterpolator(TvStyle.EASE).withEndAction(null).start();
-            else { target.setScaleX(sx * factor); target.setScaleY(sy * factor); target.setTranslationX(x); target.setTranslationY(y); }
+                target.animate().scaleX(sx * factor).scaleY(sy * factor).translationX(x).translationY(y).setDuration(TvStyle.IN_MS).setInterpolator(TvStyle.EASE)
+                        .setUpdateListener(a -> frame()).withEndAction(null).start();
+            else { target.setScaleX(sx * factor); target.setScaleY(sy * factor); target.setTranslationX(x); target.setTranslationY(y); frame(); }
         }
 
         /** Starts the restore once; repeated calls while it animates do not restart it. */
@@ -1485,7 +1501,7 @@ public final class TvControls implements TvUi.Host {
             old.animate().cancel();
             if (animate && TvStyle.animationsEnabled() && old.isAttachedToWindow()) {
                 old.animate().scaleX(sx).scaleY(sy).translationX(tx + pivotX * (1 - sx)).translationY(ty + pivotY * (1 - sy))
-                        .setDuration(TvStyle.OUT_MS).setInterpolator(TvStyle.EASE)
+                        .setDuration(TvStyle.OUT_MS).setInterpolator(TvStyle.EASE).setUpdateListener(a -> frame())
                         .withEndAction(() -> { if (token == generation && !shown) { exact(old); if (target == old) target = null; } }).start();
             } else { exact(old); target = null; }
         }

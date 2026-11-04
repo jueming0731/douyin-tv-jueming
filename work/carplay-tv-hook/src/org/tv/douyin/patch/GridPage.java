@@ -37,7 +37,7 @@ import java.util.Locale;
  * tinted by {@link TvUi.Host#tint()}. Full-page layer: {@link #coversPlayback()} is true.
  *
  * <p>Geometry (1920×1080, converted with {@link TvStyle#px}): 96×54 safe area; header top 54,
- * avatar 96; tabs top 188; cards top 284 (188 without tabs), 28 gap, image radius 26, title 24px two
+ * avatar 96; tabs top 188; cards top 284 (188 without tabs), 28 gap, image radius 20, title 24px two
  * lines; focus = {@link TvStyle#card} (white ring, 8% scale, lift).
  *
  * <p>Keys: arrows move between cards (repeat allowed), ↑ on the first row goes to the tabs, ← → on
@@ -62,7 +62,7 @@ import java.util.Locale;
 public final class GridPage implements TvUi.Layer {
     private static final int COLUMNS = 6;
     private static final int R_TABS = 0, R_GRID = 1;
-    private static final int TITLE_IDLE = 0xffdfe3ea, TAB_IDLE = 0xffc9cfda, PLACEHOLDER = 0xff242833;
+    private static final int TITLE_IDLE = 0xffdfe3ea, TAB_IDLE = 0xffc9cfda, PLACEHOLDER = 0xff1c1e24;
 
     /** Header model; filled from native objects only. */
     static final class Header {
@@ -577,6 +577,7 @@ public final class GridPage implements TvUi.Layer {
             image = true;
         }
         avatarIcon.setVisibility(image ? View.GONE : View.VISIBLE);
+        avatar.setVisibility(image ? View.VISIBLE : View.INVISIBLE);
     }
 
     private static void readCurrentUser(Header h) {
@@ -740,8 +741,8 @@ public final class GridPage implements TvUi.Layer {
             h.card.setPivotX(cardW / 2f);
             h.card.setPivotY(imageH * .45f);
             h.image = new FrameLayout(c);
-            h.image.setBackground(TvStyle.round(c, PLACEHOLDER, 26));
-            clip(h.image, px(26));
+            h.image.setBackground(TvStyle.round(c, PLACEHOLDER, TvStyle.CARD_RADIUS));
+            clip(h.image, px(TvStyle.CARD_RADIUS));
             h.cover = HistoryImages.create(c);
             h.image.addView(h.cover, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             View shade = new View(c);
@@ -796,7 +797,7 @@ public final class GridPage implements TvUi.Layer {
 
     private TextView iconTile(String name) {
         TextView v = TvStyle.icon(c, name, 48, TvStyle.INK);
-        v.setBackground(TvStyle.round(c, 0x29ffffff, 20));
+        v.setBackground(TvStyle.round(c, 0x1fffffff, 20));
         return v;
     }
 

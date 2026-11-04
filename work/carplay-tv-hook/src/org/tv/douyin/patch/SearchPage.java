@@ -79,7 +79,8 @@ public final class SearchPage implements TvUi.Layer {
     private static final int VIEW_PAD = 24, SIDE_PAD = 10;
     private static final int MAX_INPUT = 40, MAX_TOP_ROWS = 5, MAX_MID_ROWS = 13, MAX_HOT = 10;
     private static final long DEBOUNCE_MS = 300;
-    private static final int CYAN = 0xff25f4ee, ORANGE = 0xffffb020, CARD_TITLE = 0xffdfe3ea, TAB_IDLE = 0xffc9cfda;
+    private static final int CARD_TITLE = 0xffdfe3ea, TAB_IDLE = 0xffc9cfda, TILE = 0xff1c1e24;
+    private static final Typeface MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     private static final String KEYS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
     private static final String[] WIDE = {"删除", "清空", "系统输入法"};
     private static final int GRID_KEYS = 36, KEY_COUNT = GRID_KEYS + 3, KEY_DELETE = 36, KEY_CLEAR = 37, KEY_IME = 38;
@@ -335,13 +336,12 @@ public final class SearchPage implements TvUi.Layer {
 
     private void buildKeyboard() {
         FrameLayout box = new FrameLayout(c);
-        GradientDrawable boxBg = TvStyle.round(c, 0x14ffffff, 22);
-        boxBg.setStroke(Math.max(1, px(1.5f)), 0x1fffffff);
+        GradientDrawable boxBg = TvStyle.round(c, 0x14ffffff, 16);
+        boxBg.setStroke(Math.max(1, px(1.5f)), 0x17ffffff);
         box.setBackground(boxBg);
         box.setPadding(px(26), 0, px(26), 0);
-        inputText = TvStyle.text(c, "", 34, TvStyle.INK, false);
-        inputText.setTypeface(Typeface.MONOSPACE);
-        inputText.setLetterSpacing(0.05f);
+        inputText = TvStyle.text(c, "", 30, TvStyle.INK, false);
+        inputText.setLetterSpacing(0.04f);
         inputText.setSingleLine(true);
         inputText.setEllipsize(TextUtils.TruncateAt.START);
         inputText.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
@@ -364,9 +364,8 @@ public final class SearchPage implements TvUi.Layer {
     }
 
     private TextView keyView(String label, boolean mono) {
-        TextView k = TvStyle.text(c, label, mono ? 30 : 24, TvStyle.INK, mono);
-        if (mono) k.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        else k.getPaint().setFakeBoldText(false);
+        TextView k = TvStyle.text(c, label, mono ? 30 : 24, TvStyle.INK, false);
+        if (mono) k.setTypeface(MEDIUM);
         k.setGravity(Gravity.CENTER);
         k.setSingleLine(true);
         styleKey(k, false, false);
@@ -422,7 +421,7 @@ public final class SearchPage implements TvUi.Layer {
         SpannableStringBuilder s = new SpannableStringBuilder(input.toString());
         int caret = s.length();
         s.append('|');
-        s.setSpan(new ForegroundColorSpan(CYAN), caret, caret + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        s.setSpan(new ForegroundColorSpan(TvStyle.BRAND), caret, caret + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         if (input.length() == 0) {
             int start = s.length();
             s.append(" 输入搜索内容");
@@ -495,8 +494,8 @@ public final class SearchPage implements TvUi.Layer {
         LinearLayout row = TvStyle.line(c);
         row.setPadding(px(20), 0, px(20), 0);
         if (rank > 0) {
-            TextView n = TvStyle.text(c, String.valueOf(rank), 27, rank <= 2 ? ORANGE : TvStyle.BRAND, true);
-            n.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+            TextView n = TvStyle.text(c, String.valueOf(rank), 26, rank <= 3 ? TvStyle.BRAND : TvStyle.FAINT, false);
+            n.setTypeface(MEDIUM);
             TvStyle.keep(n);
             LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(px(28), ViewGroup.LayoutParams.WRAP_CONTENT);
             np.rightMargin = px(14);
@@ -573,7 +572,7 @@ public final class SearchPage implements TvUi.Layer {
         if (item instanceof NativeSearch.VideoItem) {
             NativeSearch.VideoItem v = (NativeSearch.VideoItem) item;
             FrameLayout frame = new FrameLayout(c);
-            frame.setBackground(TvStyle.round(c, 0xff242833, 26));
+            frame.setBackground(TvStyle.round(c, TILE, TvStyle.CARD_RADIUS));
             View cover = HistoryImages.create(c);
             HistoryImages.bind(cover, v.cover, px(CARD_W), px(IMG_H));
             frame.addView(cover, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -587,7 +586,7 @@ public final class SearchPage implements TvUi.Layer {
                 lp.leftMargin = px(12); lp.bottomMargin = px(10);
                 frame.addView(likes, lp);
             }
-            clip(frame, false, 26);
+            clip(frame, false, TvStyle.CARD_RADIUS);
             card.addView(frame, new LinearLayout.LayoutParams(px(CARD_W), px(IMG_H)));
             image = frame;
             title = TvStyle.text(c, v.title.isEmpty() ? v.author : v.title, 24, CARD_TITLE, false);
@@ -603,7 +602,7 @@ public final class SearchPage implements TvUi.Layer {
             FrameLayout frame = new FrameLayout(c);
             GradientDrawable disc = new GradientDrawable();
             disc.setShape(GradientDrawable.OVAL);
-            disc.setColor(0xff242833);
+            disc.setColor(TILE);
             frame.setBackground(disc);
             TextView placeholder = TvStyle.icon(c, "person", 72, TvStyle.FAINT);
             frame.addView(placeholder, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -662,8 +661,7 @@ public final class SearchPage implements TvUi.Layer {
 
     private void styleKey(TextView k, boolean focused, boolean selected) {
         if (k == null) return;
-        GradientDrawable bg = TvStyle.round(c, focused ? TvStyle.FOCUS_FILL : selected ? TvStyle.ROW_SELECTED : 0x0fffffff, 18);
-        if (!focused) bg.setStroke(Math.max(1, px(1.5f)), 0x0fffffff);
+        GradientDrawable bg = TvStyle.round(c, focused ? TvStyle.FOCUS_FILL : selected ? TvStyle.ROW_SELECTED : 0x0dffffff, 14);
         k.setBackground(bg);
         k.setTextColor(focused ? TvStyle.FOCUS_INK : TvStyle.INK);
         float s = focused ? 1.08f : 1f;

@@ -111,13 +111,20 @@ public final class ProfilePage implements TvUi.Layer {
     private View buildGate() {
         LinearLayout box = TvStyle.column(c);
         box.setGravity(Gravity.CENTER);
-        TextView icon = TvStyle.icon(c, "person", 96, TvStyle.MUTED);
-        box.addView(icon, new LinearLayout.LayoutParams(TvStyle.px(c, 120), TvStyle.px(c, 120)));
-        TextView message = TvStyle.text(c, "登录后查看你的作品和点赞", TvStyle.TEXT_TITLE, TvStyle.INK, true);
+        TextView icon = TvStyle.icon(c, "person", 72, TvStyle.MUTED);
+        icon.setGravity(Gravity.CENTER);
+        icon.setBackground(TvStyle.pill(c, 0x14ffffff));
+        box.addView(icon, new LinearLayout.LayoutParams(TvStyle.px(c, 136), TvStyle.px(c, 136)));
+        TextView message = TvStyle.text(c, "登录抖音账号", TvStyle.TEXT_TITLE, TvStyle.INK, true);
         message.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams messageLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        messageLp.topMargin = TvStyle.px(c, 24);
+        messageLp.topMargin = TvStyle.px(c, 32);
         box.addView(message, messageLp);
+        TextView hint = TvStyle.muted(TvStyle.text(c, "用手机抖音扫码，查看你的作品、点赞、收藏和观看历史", TvStyle.TEXT_BODY, TvStyle.MUTED, false));
+        hint.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hintLp.topMargin = TvStyle.px(c, 12);
+        box.addView(hint, hintLp);
         LinearLayout pill = TvStyle.line(c);
         pill.setGravity(Gravity.CENTER);
         pill.setPadding(TvStyle.px(c, 40), 0, TvStyle.px(c, 44), 0);
@@ -132,9 +139,9 @@ public final class ProfilePage implements TvUi.Layer {
         LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, TvStyle.px(c, TvStyle.ROW_H));
         pillLp.topMargin = TvStyle.px(c, 40);
         box.addView(pill, pillLp);
-        TextView back = TvStyle.muted(TvStyle.text(c, "返回 关闭", TvStyle.TEXT_BODY, TvStyle.MUTED, false));
+        TextView back = TvStyle.keep(TvStyle.text(c, "按返回键关闭", 22, TvStyle.FAINT, false));
         LinearLayout.LayoutParams backLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        backLp.topMargin = TvStyle.px(c, 28);
+        backLp.topMargin = TvStyle.px(c, 24);
         box.addView(back, backLp);
         return box;
     }
