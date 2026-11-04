@@ -881,6 +881,9 @@ public final class TvControls implements TvUi.Host {
 
     @Override public void open(TvUi.Layer layer) {
         if (layer == null || closed || overlay == null) return;
+        // Grid pages are built per visit (channel cards, author, topic…): drop the view after close
+        // so they never pile up in the overlay holding native lists/fragments.
+        if (layer instanceof GridPage) transientLayers.add(layer);
         if (stack.contains(layer)) {
             while (!stack.isEmpty() && top() != layer) close(top());
             return;

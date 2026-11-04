@@ -207,7 +207,7 @@ public final class GridPage implements TvUi.Layer {
         Header h = new Header();
         h.title = title == null || title.isEmpty() ? "直播" : title;
         h.circle = false; h.icon = "live_tv";
-        final String category = h.title;
+        final String category = h.title.startsWith("直播 · ") ? h.title.substring(5) : h.title;
         ArrayList<Tab> list = new ArrayList<>();
         list.add(new Tab(h.title, "暂时没有直播", cb -> NativeLists.liveRooms(grid, category, cb), false));
         GridPage page = new GridPage(host, h, list);
@@ -493,6 +493,7 @@ public final class GridPage implements TvUi.Layer {
             return;
         }
         Activity activity = host.activity();
+        if (t.source != null && t.source.openBlocked()) { host.hint("正在加载，请稍候"); return; }
         boolean ok;
         if (item instanceof WatchHistory.Entry) ok = WatchHistory.replay(activity, (WatchHistory.Entry) item);
         else ok = t.source != null && item instanceof NativeLists.Card && t.source.open(activity, (NativeLists.Card) item);

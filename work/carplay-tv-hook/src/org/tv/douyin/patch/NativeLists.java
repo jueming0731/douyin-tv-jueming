@@ -345,7 +345,8 @@ public final class NativeLists {
             if (!(list instanceof List)) list = differ == null ? null : fieldOrNull(differ, "g");
             if (!(list instanceof List)) return out;
             List<?> items = (List<?>) list;
-            for (int i = 0, n = Math.min(items.size(), 200); i < n; i++) { Object it = items.get(i); if (it != null) out.add(it); }
+            // Positions must match the adapter's: placeholders stay in place (roomCard skips them).
+            for (int i = 0, n = Math.min(items.size(), 200); i < n; i++) out.add(items.get(i));
         } catch (Throwable unavailable) { out.clear(); }
         return out;
     }
@@ -413,6 +414,8 @@ public final class NativeLists {
         private String category = "";
         /** GRID over the 短剧 album grid instead of a live room grid. */
         private boolean albums;
+        /** The last native load-more brought nothing: stop offering more until the list grows. */
+        private boolean exhausted;
         /** GRID over the followed live rooms of the follow tab's skylight (我关注的直播). */
         private Activity followHost;
         private final int mode;
@@ -448,6 +451,7 @@ public final class NativeLists {
         /** True when the native model reports more pages. */
         public boolean hasMore() {
             if (mode == GRID && followHost != null) return false;
+            if (exhausted) return false;
             if (mode == GRID) return grid != null && grid.isAttachedToWindow() && gridItems().size() < 200;
             if (model == null) return false;
             try { Object v = model.getClass().getMethod(mode == ILIST ? "g" : "k").invoke(model); return Boolean.TRUE.equals(v); }
@@ -588,7 +592,7 @@ public final class NativeLists {
             if ((nativePage != null || mode == GRID) && card != null) return openNative(activity, card);
             if (!main() || released || model == null || people || activity == null || activity.isFinishing() || card == null || !validId(card.aid)) return false;
             long now = SystemClock.uptimeMillis();
-            if (now - lastOpen < 800) return false;
+            if (now - lastOpen < 800) return true; // a repeated OK while the first open runs: silent, not a failure
             lastOpen = now;
             try {
                 if (mode == BASE) {
@@ -652,14 +656,25 @@ public final class NativeLists {
             } catch (Throwable unavailable) { return false; }
             loading = true;
             if (mode == GRID) poll(); // the paged list reports nothing: compare counts
+            else {
+                // The native footer stops requesting after one failed load-more and then no callback
+                // comes: never leave the page "loading" forever.
+                final long asked = now;
+                MAIN.postDelayed(new Runnable() { @Override public void run() {
+                    if (!released && loading && moreAt == asked && !busy()) { loading = false; exhausted = true; success(); }
+                } }, 4000);
+            }
             return true;
         }
+
+        /** The native 发现 page ignores card clicks while its list request is in flight (Q4 returns). */
+        public boolean openBlocked() { return nativePage != null && busy(); }
 
         /** Opens a card through the native page's own click path (login/network checks, list handoff). */
         private boolean openNative(Activity activity, final Card card) {
             if (!main() || released || activity == null || activity.isFinishing()) return false;
             long now = SystemClock.uptimeMillis();
-            if (now - lastOpen < 800) return false;
+            if (now - lastOpen < 800) return true; // a repeated OK while the first open runs: silent, not a failure
             lastOpen = now;
             try {
                 if (nativePage != null) {
@@ -691,14 +706,18 @@ public final class NativeLists {
             if (grid == null || !grid.isAttachedToWindow() || roomId <= 0) return false;
             try {
                 List<Object> rooms = liveItems(grid);
-                long[] ids = new long[rooms.size()];
                 int position = -1;
-                for (int i = 0; i < rooms.size(); i++) { ids[i] = roomId(rooms.get(i)); if (ids[i] == roomId) position = i; }
+                java.util.LinkedHashSet<Long> unique = new java.util.LinkedHashSet<>();
+                for (int i = 0; i < rooms.size(); i++) { long id = roomId(rooms.get(i)); if (id > 0) unique.add(id); if (id == roomId && position < 0) position = i; }
                 if (position < 0) return false;
+                long[] ids = new long[unique.size()];
+                int k = 0; for (Long id : unique) ids[k++] = id;
                 if (attempt == 0) grid.getClass().getMethod("scrollToPosition", int.class).invoke(grid, position);
                 Object holder = grid.getClass().getMethod("findViewHolderForAdapterPosition", int.class).invoke(grid, position);
                 Object item = holder == null ? null : holder.getClass().getField("itemView").get(holder);
-                if (item instanceof View && ((View) item).isAttachedToWindow() && ((View) item).hasOnClickListeners()) {
+                Object bound = holder == null ? null : fieldOrNull(holder, "O");   // e0.O: the Room it shows
+                boolean same = bound == null || number(optional(bound, "getId")) == roomId;
+                if (same && item instanceof View && ((View) item).isAttachedToWindow() && ((View) item).hasOnClickListeners()) {
                     LiveEntry.noteEntry(LiveEntry.ORIGIN_CHANNEL, category);
                     LiveEntry.noteRooms(ids, roomId); // 上下 inside the room walks this grid
                     return ((View) item).performClick();
@@ -747,9 +766,9 @@ public final class NativeLists {
             if (released || mode != GRID) return;
             int count = followHost != null ? FollowActions.items(followHost).size() : gridItems().size();
             long now = SystemClock.uptimeMillis();
-            if (count != seenCount) { seenCount = count; loading = false; if (count > 0) success(); }
-            else if (count == 0 && now - startedAt > 10000) { loading = false; error(LOAD_FAILED); return; }
-            else if (loading && now - moreAt > 4000) { loading = false; success(); }
+            if (count != seenCount) { if (count > seenCount) exhausted = false; seenCount = count; loading = false; if (count > 0) success(); }
+            else if (count == 0 && !loaded && now - startedAt > 10000) { loading = false; error(LOAD_FAILED); return; }
+            else if (loading && now - moreAt > 4000) { loading = false; exhausted = true; success(); } // asked, nothing came
             MAIN.postDelayed(this, 500);
         } };
 

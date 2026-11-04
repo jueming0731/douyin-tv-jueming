@@ -137,6 +137,9 @@ public final class LiveEntry {
     }
 
     public static void noteEntry(String entryOrigin, String categoryTitle) {
+        // A new entry never inherits the previous entry's room list (an author's live room is a
+        // single room); the channel grid / followed-live paths note their list right after this.
+        noteRooms(null, 0);
         origin = entryOrigin == null ? "" : entryOrigin;
         category = categoryTitle == null ? "" : categoryTitle;
         enteredAt = SystemClock.uptimeMillis();
@@ -149,7 +152,7 @@ public final class LiveEntry {
     /** SystemClock.uptimeMillis() of the last {@link #noteEntry}, 0 if none. */
     public static long enteredAt() { return enteredAt; }
     /** Forget the entry record (call after the host restored the origin page). */
-    public static void clearEntry() { origin = ""; category = ""; enteredAt = 0; }
+    public static void clearEntry() { origin = ""; category = ""; enteredAt = 0; noteRooms(null, 0); }
     // ------------------------------------------------------------------ author entry
 
     /**
