@@ -70,7 +70,10 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
     private WeakReference<Object> failedAweme = new WeakReference<>(null);
     private String failure;
     private static volatile String lastReason = "尚未起播";
-    private final HashMap<String, Integer> retries = new HashMap<>();
+    /** Last automatic retry per row (uptime): a second failure within {@link #RETRY_WINDOW_MS} shows
+     * the failure pill instead of rebuilding again (no endless jump-back-to-first-frame loop). */
+    private final HashMap<String, Long> retries = new HashMap<>();
+    private static final long RETRY_WINDOW_MS = 20000;
     private android.widget.TextView status;
     /** Native views made transparent because one of our slots shows that page's video. */
     private final Map<View, Float> veiled = new HashMap<>();
@@ -281,7 +284,9 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         known.put(source.id, source); trimKnown(source);
         NativeExoSlot owner = foreground != null ? foreground : boot;
         if (owner != null && owner.source.id.equals(source.id)) {
-            if (!owner.source.url.equals(source.url)) { bootAfterNative(source, position, play); return; }
+            // The original code re-issues play for the row on screen (resume, focus, retries with a
+            // backup CDN URL…): keep the running stream. Only a changed quality setting rebuilds it.
+            if (owner.source.quality != source.quality && !owner.source.url.equals(source.url)) { bootAfterNative(source, position, play); return; }
             playing = play; if (coordinator != null) coordinator.setPlaying(playing);
             return;
         }
@@ -329,7 +334,7 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         try { slot.source.requireCurrent(); } catch (Exception stale) { failed(slot); return; }
         if (slot == boot) {
             boot = null; foreground = slot; slot.source.startPositionMs = 0; serial = false;
-            retries.remove(slot.source.id); clearFailure(); lastReason = "";
+            clearFailure(); lastReason = "";
             coordinator = new PlaybackHandoff(this, this, SystemClock::uptimeMillis, 500, 250);
             foregroundTicket = coordinator.adopt(item(slot.source), slot, playing);
             present(foregroundTicket, slot, slot.background());
@@ -366,7 +371,9 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         if (boot != null && SystemClock.uptimeMillis() > bootDeadline) { Log.w(TAG, "boot_timeout"); ticking = false; retryOrFail(boot.source.aweme, "8 秒内没有出画面"); return; }
         NativeExoSlot owner = foreground != null ? foreground : boot;
         if (owner == null) { ticking = false; return; } // failure pill shown: nothing to tick until a retry boots
-        try { owner.source.requireCurrent(); } catch (Exception stale) { ticking = false; retryOrFail(owner.source.aweme, "播放源已过期"); return; }
+        // Never restart a stream that plays just because the readiness scope moved on; only a
+        // restriction (e.g. teen mode) stops it. Real failures arrive as player errors.
+        try { owner.source.requireStreamable(); } catch (Exception restricted) { ticking = false; retryOrFail(owner.source.aweme, "该作品当前不可播放"); return; }
         if (foreground != null) foreground.refit();
         handOverIfSettled();
         if (coordinator != null) {
@@ -590,10 +597,11 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
     private void retryOrFail(Object aweme, String reason) {
         long position = foreground != null && foreground.source.aweme == aweme ? foreground.position() : 0;
         String id; try { id = (String) NativePlaybackSource.call(aweme, "getAid"); } catch (Exception e) { id = ""; }
-        int count = retries.containsKey(id) ? retries.get(id) : 0;
+        long now = SystemClock.uptimeMillis();
+        Long last = retries.get(id);
         releaseSlots();
-        if (count >= 1) { showFailure(aweme, reason); return; }
-        retries.put(id, count + 1);
+        if (last != null && now - last < RETRY_WINDOW_MS) { showFailure(aweme, reason); return; }
+        retries.put(id, now);
         lastReason = reason + "，重试中";
         final long generation = ++epoch; final long at = position;
         ui.postDelayed(() -> {

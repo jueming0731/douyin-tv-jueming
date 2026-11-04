@@ -104,7 +104,11 @@ public final class MediaSourceResolver {
     private static Handler main(){return new Handler(Looper.getMainLooper());}
     public static String summary(){return summary;}
     /** Native account mutation hook: invalidates anonymous readiness without reading account data. */
-    public static void onAccountChanged(){readinessEpoch.incrementAndGet();}
+    /** Native account mutation hook (setCurUser/updateCurUser/setLogin/clearUser). updateCurUser also
+     * fires on every profile refresh of the SAME account: only a real identity change (logged out,
+     * logged in, another uid) starts a new readiness scope, or every refresh would invalidate the
+     * video that is playing. */
+    public static void onAccountChanged(){observeReadinessAccount();}
     static boolean isReadinessScope(long scope){return observeReadinessAccount()&&scope==readinessEpoch.get();}
     /** Public account identity only, held in memory; never credentials, headers, URLs or logging. */
     private static boolean observeReadinessAccount(){
@@ -113,7 +117,13 @@ public final class MediaSourceResolver {
             if(!Boolean.TRUE.equals(invoke(manager,"isLogin")))identity="logged-out";
             else{Object user=invoke(manager,"getCurUser"),uid=user==null?null:invoke(user,"getUid");if(uid instanceof String&&!((String)uid).isEmpty())identity="logged-in:"+(String)uid;}
         }catch(Exception unavailable){/* Unknown account state cannot reuse a former account's readiness. */}
-        synchronized(ACCOUNT_SCOPE_LOCK){if(!Objects.equals(identity,readinessAccount)){readinessAccount=identity;readinessEpoch.incrementAndGet();}return identity!=null;}
+        synchronized(ACCOUNT_SCOPE_LOCK){
+            // Unknown (user object briefly null during a refresh, or unreadable): keep the last known
+            // account; only a positively different identity is an account change.
+            if(identity==null)return readinessAccount!=null;
+            if(!identity.equals(readinessAccount)){readinessAccount=identity;readinessEpoch.incrementAndGet();}
+            return true;
+        }
     }
 
     /** In-process playback that may replace native w() after the original gate allows a start. */

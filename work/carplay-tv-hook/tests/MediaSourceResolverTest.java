@@ -405,7 +405,11 @@ public final class MediaSourceResolverTest {
   pager.adapter=null;eq(MediaSourceResolver.nativePlaybackWindow(pager).size(),0,"null adapter safe");pager.adapter=adapter;
   adapter.a.set(0,new Aweme("2101",null));o.b=(Aweme)adapter.a.get(0);eq(MediaSourceResolver.nativePlaybackWindow(pager).size(),0,"null Video safe");adapter.a.set(0,first);o.b=first;
   List<String> urls=a.rates.get(0).address.urls;a.rates.get(0).address.urls=null;eq(MediaSourceResolver.nativePlaybackWindow(pager).size(),0,"null URL list safe");a.rates.get(0).address.urls=urls;
-  MediaSourceResolver.onAccountChanged();try{source.requireCurrent();throw new AssertionError("old account source accepted");}catch(IOException expected){checks++;}
+  MediaSourceResolver.onAccountChanged();source.requireCurrent();checks++; // a profile refresh of the SAME account keeps the source current
+  com.ss.android.ugc.aweme.profile.api.UserManager.logged=true;com.ss.android.ugc.aweme.profile.api.UserManager.uid="";MediaSourceResolver.onAccountChanged();source.requireCurrent();checks++; // unknown identity mid-refresh keeps the last known account
+  com.ss.android.ugc.aweme.profile.api.UserManager.uid="account-c";MediaSourceResolver.onAccountChanged();try{source.requireCurrent();throw new AssertionError("old account source accepted");}catch(IOException expected){checks++;}
+  source.requireStreamable();checks++; // an already-running stream keeps loading across the account change (data requests check restriction only)
+  com.ss.android.ugc.aweme.profile.api.UserManager.logged=false;com.ss.android.ugc.aweme.profile.api.UserManager.uid="fixture-account";MediaSourceResolver.onAccountChanged();
   source=MediaSourceResolver.nativePlaybackWindow(pager).get(0);QualityPolicy.setQuality(null,720);try{source.requireCurrent();throw new AssertionError("old quality source accepted");}catch(IOException expected){checks++;}
   AutoVideo auto=new AutoVideo();auto.rates=video(1080).rates;auto.cdnUrlExpired=4102444800L;first=new Aweme("2201",auto);adapter.a.clear();adapter.a.add(first);o.b=first;QualityPolicy.setQuality(null,QualityPolicy.AUTO);
   rows=MediaSourceResolver.nativePlaybackWindow(pager);eq(rows.size(),1,"AUTO uses existing getProperPlayAddr rather than supplemental endpoint");eq(rows.get(0).address,auto.getProperPlayAddr(),"AUTO native choice preserved");

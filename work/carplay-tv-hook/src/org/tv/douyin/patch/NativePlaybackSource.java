@@ -11,6 +11,8 @@ final class NativePlaybackSource {
     final String id,url,key;
     final long scope,expires;
     final int width,height,fps;
+    /** User quality setting this source was resolved for (QualityPolicy.getQuality). */
+    final int quality=QualityPolicy.getQuality(null);
     final boolean avc,hevc;
     long startPositionMs;
     NativePlaybackSource(Object aweme,Object video,Object address,long scope)throws Exception {
@@ -37,6 +39,9 @@ final class NativePlaybackSource {
         width=w;height=h;fps=f;avc=known&&!hevcSource;hevc=known&&hevcSource;
         requireCurrent();
     }
+    void requireStreamable()throws IOException{
+        if(MediaSourceResolver.restrictedForPlayer(aweme))throw new IOException("native source restricted");
+    }
     void requireCurrent()throws IOException{
         if(!MediaSourceResolver.isReadinessScope(scope)||MediaSourceResolver.restrictedForPlayer(aweme)||
             MediaSourceResolver.sourceExpired(address)||MediaSourceResolver.sourceExpired(video)||expires>0&&expires<=System.currentTimeMillis()/1000L)throw new IOException("native source no longer current");
@@ -50,7 +55,10 @@ final class NativePlaybackSource {
         Class<?> resolver=Class.forName("com.google.android.exoplayer2.upstream.ResolvingDataSource$Resolver");
         Object scoped=Proxy.newProxyInstance(resolver.getClassLoader(),new Class<?>[]{resolver},(proxy,method,args)->{
             if("resolveDataSpec".equals(method.getName())){
-                requireCurrent();Object spec=args[0],uri=spec.getClass().getField("uri").get(spec);
+                // A stream that has started keeps loading: readiness-scope changes (account refresh,
+                // preload window resets) and our clock-based expiry guess never cut it mid-play. The
+                // CDN itself rejects a really expired URL, which then fails and retries normally.
+                requireStreamable();Object spec=args[0],uri=spec.getClass().getField("uri").get(spec);
                 if(uri==null||!url.equals(uri.toString()))throw new IOException("native representation changed");
                 Object builder=call(spec,"buildUpon");
                 PublicMediaHeaders.configurePreload(builder,address,url);
