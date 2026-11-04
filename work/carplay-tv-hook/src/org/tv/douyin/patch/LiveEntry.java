@@ -75,6 +75,77 @@ public final class LiveEntry {
     // ------------------------------------------------------------------ entry record
 
     /** Record how the next live room is entered (origin one of ORIGIN_*; category = live tab title or null). */
+    // ---- our own room list for UP/DOWN when the native room pager holds a single room
+    private static long[] rooms = new long[0];
+    private static int roomIndex = -1;
+    /** Remember the rooms of the list we entered from (channel grid / followed live) and the current one. */
+    public static void noteRooms(long[] ids, long current) {
+        rooms = ids == null ? new long[0] : ids;
+        roomIndex = -1;
+        for (int i = 0; i < rooms.length; i++) if (rooms[i] == current) { roomIndex = i; break; }
+        if (roomIndex < 0 && rooms.length > 0) roomIndex = 0;
+    }
+    /** Followed-live entries: the skylight rooms in their native order. */
+    public static void noteFollowRooms(Activity activity, long current) {
+        try {
+            java.util.List<FollowActions.Item> items = FollowActions.items(activity);
+            long[] ids = new long[items.size()];
+            for (int i = 0; i < ids.length; i++) ids[i] = items.get(i).roomId;
+            noteRooms(ids, current);
+        } catch (Throwable unavailable) { noteRooms(null, 0); }
+    }
+    public static int roomCount() { return rooms.length; }
+    public static int roomIndex() { return roomIndex; }
+    public static final int SWITCH_NO_LIST = -1, SWITCH_EDGE = 0, SWITCH_SENT = 1;
+    /**
+     * Previous/next room from the remembered list through the native launcher
+     * LivePlayerActivity.t.b(Context,long,Bundle) (singleTask: onNewIntent swaps the room fragment).
+     * Unverified on a TV: the native card click adds a richer Bundle; we pass an empty one.
+     */
+    public static int switchRoom(Activity live, int delta) {
+        if (rooms.length < 2 || roomIndex < 0) return SWITCH_NO_LIST;
+        int target = roomIndex + delta;
+        if (target < 0 || target >= rooms.length) return SWITCH_EDGE;
+        try {
+            Class<?> type = Class.forName("com.bytedance.android.live.base.LivePlayerActivity");
+            Object launcher = type.getField("t").get(null);
+            launcher.getClass().getMethod("b", android.content.Context.class, long.class, android.os.Bundle.class)
+                    .invoke(launcher, live, rooms[target], new android.os.Bundle());
+            roomIndex = target;
+            return SWITCH_SENT;
+        } catch (Throwable unavailable) { return SWITCH_NO_LIST; }
+    }
+    /** Room ids of the live category grid's paged list (adapter qa.s.j → differ a → PagedList f/g). */
+    static long[] gridRooms(View grid) {
+        try {
+            Object adapter = LiveRoom.call(grid, "getAdapter", new Class<?>[0]);
+            Object differ = adapter == null ? null : LiveRoom.field(adapter, "a");
+            Object list = differ == null ? null : LiveRoom.field(differ, "f");
+            if (!(list instanceof java.util.List)) list = differ == null ? null : LiveRoom.field(differ, "g");
+            if (!(list instanceof java.util.List)) return new long[0];
+            java.util.List<?> items = (java.util.List<?>) list;
+            java.util.ArrayList<Long> ids = new java.util.ArrayList<>();
+            int n = Math.min(items.size(), 200);
+            for (int i = 0; i < n; i++) {
+                Object item = items.get(i);
+                Object room = item == null ? null : LiveRoom.call(item, "getRoom", new Class<?>[0]);
+                Object id = room == null ? null : LiveRoom.call(room, "getId", new Class<?>[0]);
+                if (id instanceof Number && ((Number) id).longValue() > 0 && !ids.contains(((Number) id).longValue())) ids.add(((Number) id).longValue());
+            }
+            long[] out = new long[ids.size()];
+            for (int i = 0; i < out.length; i++) out[i] = ids.get(i);
+            return out;
+        } catch (Throwable unavailable) { return new long[0]; }
+    }
+    static long cardRoom(View grid, View card) {
+        try {
+            Object holder = LiveRoom.call(grid, "getChildViewHolder", new Class<?>[]{View.class}, card);
+            Object room = holder == null ? null : LiveRoom.field(holder, "O");
+            Object id = room == null ? null : LiveRoom.call(room, "getId", new Class<?>[0]);
+            return id instanceof Number ? ((Number) id).longValue() : 0;
+        } catch (Throwable unavailable) { return 0; }
+    }
+
     public static void noteEntry(String entryOrigin, String categoryTitle) {
         origin = entryOrigin == null ? "" : entryOrigin;
         category = categoryTitle == null ? "" : categoryTitle;
@@ -149,6 +220,7 @@ public final class LiveEntry {
                 String title = selectedTabTitle(activity);
                 boolean focused = activity.hasWindowFocus();
                 noteEntry(ORIGIN_CHANNEL, title);
+                noteRooms(gridRooms(grid), cardRoom(grid, card));
                 boolean sent;
                 try { sent = card.performClick(); } catch (Throwable failed) { sent = false; }
                 if (!sent) { clearEntry(); finishFail("直播间没有打开"); return; }

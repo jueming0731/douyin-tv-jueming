@@ -124,7 +124,7 @@ public final class TvControls implements TvUi.Host {
     private static final String VIEW_PAGER2 = "androidx.viewpager2.widget.ViewPager2";
     private static final String OVERLAY_TAG = "carplay-tv-overlay";
     private static final long TICK_MS = 250, LONG_PRESS_MS = 500, HINT_MS = 2500, SEEK_REPEAT_MS = 180;
-    private static final long PAGER_CACHE_MS = 120, TINT_CACHE_MS = 800, LAYOUT_THROTTLE_MS = 60;
+    private static final long PAGER_CACHE_MS = 120, TINT_CACHE_MS = 800, LAYOUT_THROTTLE_MS = 250, SUPPRESS_MIN_MS = 500;
     private static final long NON_FEED_GRACE_MS = 600, FEED_MISSING_MS = 5000, ONLY_PERSON_TTL_MS = 15000;
     private static final Object HOST_OWNER = new Object();
 
@@ -187,6 +187,7 @@ public final class TvControls implements TvUi.Host {
     private long tintAt;
     private long lastLayoutPass;
     private boolean layoutPassPosted;
+    private long lastSuppressAt;
     // state
     private boolean lastPaused, coverPaused, resumeOnUncover, nonFeed, inFollow, onlyMode;
     /** The native consent overlay (PrivacyControls, inside android.R.id.content) is showing. */
@@ -533,16 +534,17 @@ public final class TvControls implements TvUi.Host {
         if (closed || suspended || !attached) return;
         long now = SystemClock.uptimeMillis();
         if (now - lastLayoutPass < LAYOUT_THROTTLE_MS) {
-            // Hiding must land before this traversal draws; only the state sync is coalesced.
-            applySuppressor();
-            if (hud != null) { pagerCache = null; pagerAt = 0; try { hud.suppress(feedPager()); } catch (Throwable ignored) {} }
+            // Cheap and synchronous: only the pager's current item views (new pages must not draw
+            // native info on their first frame). The whole-tree walk and state sync are coalesced:
+            // global layouts fire many times per second during playback and must never starve the
+            // UI thread that draws the video TextureView.
+            if (hud != null) { try { hud.suppress(feedPager()); } catch (Throwable ignored) {} }
             if (!layoutPassPosted) { layoutPassPosted = true; ui.postDelayed(layoutPassRunnable, LAYOUT_THROTTLE_MS); }
             return;
         }
         lastLayoutPass = now;
-        pagerCache = null; pagerAt = 0;
         try {
-            applySuppressor();
+            if (now - lastSuppressAt >= SUPPRESS_MIN_MS) { lastSuppressAt = now; applySuppressor(); }
             syncState(feedPager(), true, false);
         } catch (Throwable error) { Log.w(TAG, "v5 layout pass failed", error); }
     }
@@ -612,6 +614,20 @@ public final class TvControls implements TvUi.Host {
     }
 
     /** CarPlayMainActivity: opaque backdrop over native grid pages and the automatic channel list. */
+    /** The feed adapter (f.b.a.a.a.d.g.n) belongs to the native 关注 page: owner fragment g is
+     * f.b.a.a.a.d.q.m, or its event type d is "homepage_follow". Independent of section/tab models. */
+    private static boolean followAdapter(View pager) {
+        try {
+            Object adapter = pager.getClass().getMethod("getAdapter").invoke(pager);
+            if (adapter == null) return false;
+            Object owner = adapter.getClass().getField("g").get(adapter);
+            for (Class<?> c = owner == null ? null : owner.getClass(); c != null; c = c.getSuperclass())
+                if ("f.b.a.a.a.d.q.m".equals(c.getName())) return true;
+            Object event = adapter.getClass().getField("d").get(adapter);
+            return event instanceof String && ((String) event).contains("follow");
+        } catch (Throwable unavailable) { return false; }
+    }
+
     private static int itemCountOf(View pager) {
         try {
             Object a = pager.getClass().getMethod("getAdapter").invoke(pager);
@@ -678,7 +694,14 @@ public final class TvControls implements TvUi.Host {
         if (feed && !covered && paused && !lastPaused) { try { hud.showProgress(true); hud.showLongPressHint(); } catch (Throwable ignored) {} }
         lastPaused = paused;
         if (!keyHintShown && feed && !covered && stack.isEmpty() && focus && active == this && special == LegacyChromeSuppressor.PAGE_VIDEO) {
-            try { if (hud.currentAweme(pager) != null) { keyHintShown = true; hud.showKeyHint(); } } catch (Throwable ignored) {}
+            try {
+                if (hud.currentAweme(pager) != null) {
+                    keyHintShown = true;
+                    android.content.SharedPreferences p = activity.getApplicationContext().getSharedPreferences(PREFS, 0);
+                    int shown = p.getInt("key_hint_launches", 0);
+                    if (shown < 3) { p.edit().putInt("key_hint_launches", shown + 1).apply(); hud.showKeyHint(); }
+                }
+            } catch (Throwable ignored) {}
         }
     }
 
@@ -688,7 +711,7 @@ public final class TvControls implements TvUi.Host {
 
     private void followCheck(View pager) {
         boolean follow = false;
-        try { follow = pager != null && channelList != null && channelList.directory().followCurrent(); } catch (Throwable ignored) {}
+        try { follow = pager != null && (followAdapter(pager) || channelList != null && channelList.directory().followCurrent()); } catch (Throwable ignored) {}
         if (follow == inFollow) return;
         inFollow = follow;
         if (videoPanel != null) videoPanel.setFollowChannel(follow);
@@ -785,14 +808,9 @@ public final class TvControls implements TvUi.Host {
         int value = TvStyle.DEFAULT_TINT;
         try { value = InlineDualPlayer.frameTint(activity); } catch (Throwable ignored) {}
         if (value != TvStyle.DEFAULT_TINT) { tintItem = null; tintValue = value; return value; }
-        View pager = feedPager();
-        View item = pager == null ? null : itemView(pager);
-        // One sample per item: a sheet tint that follows every frame would flicker.
-        if (item != null && item == tintItem) return tintValue;
-        value = textureTint(item);
-        tintItem = value == TvStyle.DEFAULT_TINT ? null : item;
-        tintValue = value;
-        return value;
+        // No TextureView.getBitmap readback here: it stalls the GPU pipeline that draws the video.
+        tintItem = null; tintValue = TvStyle.DEFAULT_TINT;
+        return tintValue;
     }
 
     /** 16×9 readback of the item's native TextureView (dh4); default tint when unavailable. */
@@ -1033,6 +1051,7 @@ public final class TvControls implements TvUi.Host {
                 for (FollowActions.Item room : FollowActions.items(activity)) {
                     if (!room.title.equals(p.name)) continue;
                     LiveEntry.noteEntry(LiveEntry.ORIGIN_FOLLOW, "我关注的直播");
+                    LiveEntry.noteFollowRooms(activity, room.roomId);
                     if (FollowActions.click(activity, room.key)) return;
                 }
             } catch (Throwable ignored) {}
@@ -1162,7 +1181,10 @@ public final class TvControls implements TvUi.Host {
         boolean first = e.getRepeatCount() == 0;
         View pager = feedPager();
         if (pager == null || (kind == TvActivities.Kind.MAIN && nonFeed)) {
-            if (kind != TvActivities.Kind.MAIN) return false;
+            if (kind != TvActivities.Kind.MAIN) {
+                if (isBack(code)) { if (down) { consume(e, HOST_OWNER); if (first && !activity.isFinishing()) activity.finish(); } return true; }
+                return false;
+            }
             // Native grid page under our backdrop: any remote navigation brings the channel list.
             if (isNavigation(code) || isPlayPause(code)) {
                 if (down) { consume(e, HOST_OWNER); if (first) openChannels(); }
@@ -1185,7 +1207,12 @@ public final class TvControls implements TvUi.Host {
                 if (down) { consume(e, HOST_OWNER); if (first) openVideoPanel(); }
                 return true;
             case KeyEvent.KEYCODE_BACK: case KeyEvent.KEYCODE_ESCAPE:
-                if (kind != TvActivities.Kind.MAIN) return false;   // detail / theater: native back finishes it
+                if (kind != TvActivities.Kind.MAIN) {
+                    // Detail / theater (opened from our grids, search, history, 只看某人): BACK always
+                    // returns to where we came from. Native back proved unreliable for single-item routes.
+                    if (down) { consume(e, HOST_OWNER); if (first && !activity.isFinishing()) activity.finish(); }
+                    return true;
+                }
                 if (down) { consume(e, HOST_OWNER); if (first) openChannels(); }
                 return true;
             case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE: case KeyEvent.KEYCODE_MEDIA_PLAY: case KeyEvent.KEYCODE_MEDIA_PAUSE:

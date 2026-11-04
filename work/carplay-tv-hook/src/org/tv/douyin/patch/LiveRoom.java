@@ -386,8 +386,16 @@ public final class LiveRoom {
         Object fragment = roomFragment();
         View pager = pager(fragment);
         int count = count(fragment, pager), index = index(pager);
-        if (pager == null || count <= 0 || index < 0) { host.hint("直播间还在加载"); return false; }
-        if (count == 1) { host.hint("这个直播间不能切换，按返回选择其他直播"); return false; }
+        if (pager == null || count <= 1) {
+            // Native pager holds one room (follow/author entries, most channel entries): switch through
+            // the room list we remembered at entry instead.
+            int r = LiveEntry.switchRoom(activity, delta);
+            if (r == LiveEntry.SWITCH_SENT) { showListPosition(LiveEntry.roomIndex(), LiveEntry.roomCount()); return true; }
+            if (r == LiveEntry.SWITCH_EDGE) { host.hint(delta < 0 ? "已经是第一个直播间" : "已经是最后一个直播间"); return false; }
+            host.hint(pager == null || count <= 0 ? "直播间还在加载" : "这个直播间暂时不能上下切换");
+            return false;
+        }
+        if (index < 0) { host.hint("直播间还在加载"); return false; }
         if (!canScroll(pager)) { host.hint("这个直播间现在不能切换"); return false; }
         int target = index + delta;
         if (target < 0) { host.hint("已经是第一个直播间"); return false; }
@@ -460,6 +468,13 @@ public final class LiveRoom {
         }
         if (!s.avatarUrl.equals(boundAvatar)) { boundAvatar = s.avatarUrl; HistoryImages.bind(avatar, s.avatarUrl, px(64), px(64)); }
         channel.setText(channelText(s.index, s.count));
+    }
+
+    private void showListPosition(int index, int count) {
+        channel.setText(channelText(index, count));
+        if (!infoShown) { infoShown = true; TvStyle.enter(info, -px(24)); TvStyle.enter(channel, px(24)); }
+        host.ui().removeCallbacks(hideInfo);
+        host.ui().postDelayed(hideInfo, INFO_MS);
     }
 
     private static String channelText(int index, int count) {

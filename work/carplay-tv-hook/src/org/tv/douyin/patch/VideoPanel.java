@@ -332,8 +332,9 @@ public final class VideoPanel implements TvUi.Layer {
             Spec card = new Spec("card", K_CARD);
             card.label = "@" + (s.nickname.isEmpty() ? "抖音用户" : s.nickname);
             StringBuilder stats = new StringBuilder();
-            if (s.followerCount >= 0) stats.append("粉丝 ").append(TvStyle.count(s.followerCount));
-            if (s.awemeCount >= 0) stats.append(stats.length() > 0 ? " · " : "").append("作品 ").append(TvStyle.count(s.awemeCount));
+            // Feed User objects often carry no counts (0): show only real, positive numbers.
+            if (s.followerCount > 0) stats.append("粉丝 ").append(TvStyle.count(s.followerCount));
+            if (s.awemeCount > 0) stats.append(stats.length() > 0 ? " · " : "").append("作品 ").append(TvStyle.count(s.awemeCount));
             card.sub = stats.toString();
             card.avatar = s.avatar; card.ring = s.live;
             if (s.canFollow) { card.pillText = "关注"; card.pillFollowing = false; card.focusable = true; card.action = this::follow; }
@@ -470,7 +471,7 @@ public final class VideoPanel implements TvUi.Layer {
             for (final FollowActions.Item item : rooms) {
                 Spec r = row("l:" + item.key, "", item.title, "直播", () -> {
                     boolean accepted;
-                    try { accepted = FollowActions.click(activity, item.key); } catch (Throwable e) { accepted = false; }
+                    try { LiveEntry.noteEntry(LiveEntry.ORIGIN_FOLLOW, "我关注的直播"); LiveEntry.noteFollowRooms(activity, item.roomId); accepted = FollowActions.click(activity, item.key); } catch (Throwable e) { accepted = false; }
                     if (accepted) host.close(this); else host.hint("暂时无法进入直播间");
                 });
                 r.person = true; r.ring = true; r.liveBadge = true;
@@ -483,7 +484,7 @@ public final class VideoPanel implements TvUi.Layer {
                 final Person p = people.get(index);
                 if (p.name.isEmpty() && p.uid.isEmpty()) continue;
                 Spec r = row("p:" + index + ":" + p.uid, "", p.name.isEmpty() ? "抖音用户" : p.name,
-                        p.awemeCount >= 0 ? TvStyle.count(p.awemeCount) + " 个作品" : "", () -> leave(() -> listener.onOnlyPerson(p)));
+                        p.awemeCount > 0 ? TvStyle.count(p.awemeCount) + " 个作品" : "", () -> leave(() -> listener.onOnlyPerson(p)));
                 r.person = true; r.avatar = p.avatar; r.ring = p.live;
                 out.add(r);
             }
@@ -505,7 +506,7 @@ public final class VideoPanel implements TvUi.Layer {
 
     private static String firstRow(List<Spec> specs) { for (Spec s : specs) if (s.kind == K_ROW && s.focusable) return s.key; return ""; }
     private static boolean has(List<Spec> specs, String key) { for (Spec s : specs) if (s.key.equals(key) && s.focusable) return true; return false; }
-    private static String count(long n) { return n >= 0 ? TvStyle.count(n) : ""; }
+    private static String count(long n) { return n > 0 ? TvStyle.count(n) : ""; }
 
     // ------------------------------------------------------------------ actions
 

@@ -526,6 +526,7 @@ public final class ChannelDirectory {
             if (rooms.isEmpty()) return false;
             followLiveSeenAt = SystemClock.uptimeMillis();
             LiveEntry.noteEntry(LiveEntry.ORIGIN_FOLLOW, "我关注的直播");
+            LiveEntry.noteFollowRooms(activity, rooms.get(0).roomId);
             return FollowActions.click(activity, rooms.get(0).key);
         }
 

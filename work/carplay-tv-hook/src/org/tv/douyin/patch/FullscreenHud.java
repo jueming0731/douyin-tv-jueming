@@ -283,13 +283,12 @@ public final class FullscreenHud {
         root.addView(strip, sp);
 
         // ---- key hint (spec .toast, bottom-right)
+        // Light hint, no box: icon + words with a soft shadow straight on the picture.
         keyHint = TvStyle.line(c);
-        keyHint.setBackground(glass(c, 0x9e141720, 14));
-        keyHint.setPadding(px(22), px(14), px(22), px(14));
-        keyHint.addView(keycap(c, "菜单", false));
-        keyHint.addView(TvStyle.text(c, "点赞评论", 24, TvStyle.INK, false));
-        keyHint.addView(keycap(c, "返回", false), margins(new LinearLayout.LayoutParams(-2, -2), 22, 0, 8, 0));
-        keyHint.addView(TvStyle.text(c, "换频道", 24, TvStyle.INK, false));
+        keyHint.addView(hintIcon(c, "menu"));
+        keyHint.addView(hintText(c, "点赞 · 评论"), margins(new LinearLayout.LayoutParams(-2, -2), 8, 0, 0, 0));
+        keyHint.addView(hintIcon(c, "keyboard_return"), margins(new LinearLayout.LayoutParams(-2, -2), 32, 0, 0, 0));
+        keyHint.addView(hintText(c, "换频道"), margins(new LinearLayout.LayoutParams(-2, -2), 8, 0, 0, 0));
         FrameLayout.LayoutParams kp = TvStyle.frame(-2, -2, Gravity.BOTTOM | Gravity.END);
         kp.rightMargin = px(TvStyle.SAFE_X); kp.bottomMargin = px(72);
         root.addView(keyHint, kp);
@@ -458,7 +457,19 @@ public final class FullscreenHud {
         ui.postDelayed(chipTimeout, CHIP_MS);
     }
 
-    /** Bottom-right "菜单 点赞评论 · 返回 换频道" pill for 3 s. Host calls on the first video after each launch. */
+    private TextView hintIcon(Context c, String name) {
+        TextView v = TvStyle.icon(c, name, 26, 0xe6ffffff);
+        v.setShadowLayer(px(6), 0, px(1), 0xb3000000);
+        return v;
+    }
+    private TextView hintText(Context c, String value) {
+        TextView v = TvStyle.text(c, value, 22, 0xe6ffffff, false);
+        v.setSingleLine(true);
+        v.setShadowLayer(px(6), 0, px(1), 0xb3000000);
+        return v;
+    }
+
+    /** Bottom-right light key hint for 3 s; host calls it on the first video of the first 3 launches. */
     public void showKeyHint() {
         if (!main()) { ui.post(new Runnable() { @Override public void run() { showKeyHint(); } }); return; }
         if (released || !visible || progressMode != PROGRESS_HIDDEN) return;

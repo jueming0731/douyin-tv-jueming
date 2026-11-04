@@ -33,7 +33,7 @@ public final class ChannelList implements TvUi.Layer {
     private final ExitDialog exitDialog;
     private final FrameLayout root, sheet, viewport;
     private final View dim, fade;
-    private final LinearLayout header, list;
+    private final LinearLayout header, list, footer;
     private final FrameLayout avatarBox;
     private final View avatar;
     private final TextView avatarIcon, name;
@@ -97,7 +97,16 @@ public final class ChannelList implements TvUi.Layer {
         nameParams.leftMargin = TvStyle.px(c, 16);
         header.addView(name, nameParams);
 
-        viewport = new FrameLayout(c);
+        // The list is measured with its full content height (a plain FrameLayout would cap a
+        // wrap_content child at the viewport height, so rows below the fold could never scroll in).
+        viewport = new FrameLayout(c) {
+            @Override protected void measureChildWithMargins(View child, int wSpec, int wUsed, int hSpec, int hUsed) {
+                ViewGroup.LayoutParams lp = child.getLayoutParams();
+                int w = getChildMeasureSpec(wSpec, getPaddingLeft() + getPaddingRight() + wUsed, lp.width);
+                int h = lp.height >= 0 ? MeasureSpec.makeMeasureSpec(lp.height, MeasureSpec.EXACTLY) : MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
+                child.measure(w, h);
+            }
+        };
         viewport.setClipChildren(true);
         viewport.setClipToPadding(true);
         column.addView(viewport, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
@@ -111,7 +120,11 @@ public final class ChannelList implements TvUi.Layer {
 
         fade = new View(c);
         fade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0x000e1018, 0xb30e1018}));
-        sheet.addView(fade, TvStyle.frame(ViewGroup.LayoutParams.MATCH_PARENT, TvStyle.px(c, 120), Gravity.BOTTOM));
+        viewport.addView(fade, TvStyle.frame(ViewGroup.LayoutParams.MATCH_PARENT, TvStyle.px(c, 120), Gravity.BOTTOM));
+        // 搜索 / 我的 / 设置 / 退出 stay pinned below the scrolling channels, always visible.
+        footer = TvStyle.column(c);
+        footer.setPadding(TvStyle.px(c, EDGE), 0, TvStyle.px(c, EDGE), TvStyle.px(c, EDGE));
+        column.addView(footer, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
     /** The list exists only in the original main activity (sections and tabs live there). */
@@ -236,6 +249,7 @@ public final class ChannelList implements TvUi.Layer {
         builtSignature = signature;
         Context c = root.getContext();
         list.removeAllViews();
+        footer.removeAllViews();
         rows.clear();
         String group = null;
         for (ChannelDirectory.Entry e : entries) {
@@ -245,7 +259,7 @@ public final class ChannelList implements TvUi.Layer {
                     sep.setBackgroundColor(0x14ffffff);
                     LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, TvStyle.px(c, 2));
                     p.topMargin = p.bottomMargin = TvStyle.px(c, 12);
-                    list.addView(sep, p);
+                    footer.addView(sep, p);
                 } else if (!e.group.isEmpty()) {
                     TextView label = TvStyle.keep(TvStyle.text(c, e.group, 20, TvStyle.FAINT, false));
                     label.setSingleLine(true);
@@ -284,9 +298,10 @@ public final class ChannelList implements TvUi.Layer {
         LinearLayout.LayoutParams dp = new LinearLayout.LayoutParams(TvStyle.px(c, 12), TvStyle.px(c, 12));
         dp.leftMargin = TvStyle.px(c, 14);
         view.addView(dot, dp);
+        LinearLayout target = ChannelDirectory.GROUP_TAIL.equals(e.group) ? footer : list;
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, TvStyle.px(c, ROW_H));
-        if (list.getChildCount() > 0) rp.topMargin = TvStyle.px(c, ROW_GAP);
-        list.addView(view, rp);
+        if (target.getChildCount() > 0) rp.topMargin = TvStyle.px(c, ROW_GAP);
+        target.addView(view, rp);
         return new Row(e, view, title, dot);
     }
 
@@ -311,7 +326,7 @@ public final class ChannelList implements TvUi.Layer {
         if (viewportH <= 0 || contentH <= 0) { updateFade(); return; }
         float target = offset;
         if (focus <= 0) target = 0;
-        else if (focus < rows.size()) {
+        else if (focus < rows.size() && rows.get(focus).view.getParent() == list) {
             View v = rows.get(focus).view;
             Context c = root.getContext();
             int ahead = TvStyle.px(c, ROW_H + ROW_GAP);
