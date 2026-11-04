@@ -46,7 +46,10 @@ public class ExitDialogRegressionTest {
  @Test public void onlyRightThenOkFinishesTheActivity(){
   host.press(KeyEvent.KEYCODE_DPAD_RIGHT);host.press(KeyEvent.KEYCODE_DPAD_LEFT);assertTrue(focused("取消"));
   host.press(KeyEvent.KEYCODE_DPAD_RIGHT);assertFalse(app.isFinishing());
+  int before=f.b.a.a.a.b.d.exits;
   assertTrue(host.press(KeyEvent.KEYCODE_DPAD_CENTER));assertTrue(app.isFinishing());assertFalse(host.isOpen(dialog));
+  assertEquals("exit goes through the original app's exit routine (it ends the process: next launch is a cold start)",before+1,f.b.a.a.a.b.d.exits);
+  assertSame(app,f.b.a.a.a.b.d.last);
  }
  @Test public void reopeningAlwaysStartsOnCancel(){
   host.press(KeyEvent.KEYCODE_DPAD_RIGHT);host.press(KeyEvent.KEYCODE_BACK);host.open(dialog);layout();assertTrue(focused("取消"));

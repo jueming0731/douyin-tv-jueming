@@ -121,7 +121,8 @@ public final class ExitDialog implements TvUi.Layer {
         host.close(this);
         if (!exit) return;
         Activity activity = host.activity();
-        if (activity != null && !activity.isFinishing()) activity.finish();
+        // Exactly like the original app: its exit routine ends the process (fresh feed next time).
+        if (activity != null && !activity.isFinishing() && !NativeActions.exitApp(activity)) activity.finish();
     }
 
     private void paint() {

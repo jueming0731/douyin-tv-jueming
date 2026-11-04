@@ -295,4 +295,22 @@ public final class NativeActions {
         return true;
     }
     private static void log(String message){try{Log.i("CarplayTV",message);}catch(RuntimeException ignored){}}
+
+    /**
+     * The original app's own exit (CarPlayMainActivity BACK at home → f.b.a.a.a.b.d.a(Activity),
+     * "exit_douyin"): finishes, stops the speed service, releases the player and AwemeManager, then
+     * ends the process — so the next launch is a cold start with a fresh recommendation feed instead
+     * of the previous session's in-memory list. Pending SharedPreferences.apply() writes are flushed
+     * first because the process ends synchronously. False when the native routine is unavailable.
+     */
+    public static boolean exitApp(android.app.Activity activity) {
+        if (activity == null || activity.isFinishing()) return false;
+        java.lang.reflect.Method exit;
+        try { exit = Class.forName("f.b.a.a.a.b.d").getMethod("a", android.app.Activity.class); }
+        catch (Throwable unavailable) { return false; }
+        try { Class.forName("android.app.QueuedWork").getMethod("waitToFinish").invoke(null); }
+        catch (Throwable unavailable) { /* writes are usually done long before; nothing else to do */ }
+        try { exit.invoke(null, activity); return true; }
+        catch (Throwable failed) { return activity.isFinishing(); }
+    }
 }
