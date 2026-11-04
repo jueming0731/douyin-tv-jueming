@@ -110,8 +110,9 @@ public final class ChannelDirectory {
             this.key = key; this.title = title; this.group = group; this.icon = icon; this.kind = kind; this.tabDef = tabDef; this.liveId = liveId; this.account = account;
         }
         /**
-         * GRID kinds open their first native item once the tab is current (discover in feed mode
-         * stops after the tab; 我关注的直播 enters the first followed room).
+         * GRID kinds act once the tab is current: 直播 / 发现 open our card page over the native grid
+         * (the user picks a card), 短剧 (theater) opens its first item, discover in feed mode stops
+         * after the tab, 我关注的直播 enters the first followed room.
          */
         public boolean opensFirstItem() { return kind == KIND_THEATER || kind == KIND_LIVE || kind == KIND_FOLLOW_LIVE || kind == KIND_DISCOVER; }
         @Override public String toString() { return key + "=" + title; }
@@ -464,7 +465,7 @@ public final class ChannelDirectory {
             }
             boolean opened = section == TYPE_HOME ? (entry.kind == KIND_FOLLOW_LIVE ? openFollowLive(activity) : openTheater(menu))
                     : section == TYPE_LIVE ? openLiveRoom(menu) : openDiscoverItem(menu);
-            if (opened) { token++; log("channel opened first item " + entry.key); return DONE; }
+            if (opened) { token++; log("channel opened " + (entry.kind == KIND_LIVE || entry.kind == KIND_DISCOVER ? "card page " : "first item ") + entry.key); return DONE; }
             return WAIT;
         }
 
@@ -540,9 +541,13 @@ public final class ChannelDirectory {
             Object fragment = ((Map<?, ?>) cache).get(id);
             Object recycler = fragment == null ? null : field(fragment, "t");
             if (!(recycler instanceof View)) return false;
-            String title = entry.title.startsWith("直播 · ") ? entry.title.substring(5) : entry.title;
-            LiveEntry.noteEntry(LiveEntry.ORIGIN_CHANNEL, title);
-            return clickFirst((View) recycler, LIVE_HOLDER, "O");
+            if (!((View) recycler).isAttachedToWindow()) return false;
+            // The native category grid is where users pick a room: show it as our card page
+            // (rooms read from that grid, OK enters through its card), never jump into room #1.
+            String title = entry.title.startsWith("直播 · ") ? entry.title : "直播 · " + entry.title;
+            if (KEY_LIVE.equals(entry.key)) title = "直播";
+            host.open(GridPage.liveChannel(host, title, (View) recycler));
+            return true;
         }
 
         private boolean openDiscoverItem(Object menu) throws ReflectiveOperationException {
@@ -555,7 +560,11 @@ public final class ChannelDirectory {
             Object fragment = ((List<?>) pages).get(index);
             if (!isClass(fragment, DISCOVER_CHANNEL_PAGE)) return false;
             Object recycler = field(fragment, "I");
-            return recycler instanceof View && clickFirst((View) recycler, DISCOVER_HOLDER, "a");
+            if (!(recycler instanceof View) || !((View) recycler).isAttachedToWindow()) return false;
+            // Same for 发现: the channel's card grid (its own list model), OK opens the card natively.
+            String title = KEY_DISCOVER.equals(entry.key) ? "发现" : entry.title.startsWith("发现 · ") ? entry.title : "发现 · " + entry.title;
+            host.open(GridPage.discoverChannel(host, title, fragment));
+            return true;
         }
     }
 

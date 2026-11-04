@@ -96,6 +96,8 @@ public final class GridPage implements TvUi.Layer {
     private final Header header;
     private final List<Tab> tabs;
     private TvUi.Layer owner = this;
+    /** Channel pages: BACK goes back to the channel list. */
+    private Runnable onBack;
     private int tab, region = R_GRID;
     private boolean released, entered, awaitingReturn;
     private long lastHeaderRead;
@@ -181,6 +183,35 @@ public final class GridPage implements TvUi.Layer {
             }
             @Override public void onError(String message) { /* keep the name; no invented numbers */ }
         });
+        return page;
+    }
+
+    /**
+     * 发现 channel card page (the native card grid users pick from): the native DiscoveryFragment's
+     * own list; OK opens the card through the fragment's click path, so 上下 in the detail page
+     * walks this list. BACK returns to the channel list.
+     */
+    public static GridPage discoverChannel(TvUi.Host host, String title, final Object fragment) {
+        Header h = new Header();
+        h.title = title == null || title.isEmpty() ? "发现" : title;
+        h.circle = false; h.icon = "explore";
+        ArrayList<Tab> list = new ArrayList<>();
+        list.add(new Tab(h.title, "暂时没有视频", cb -> NativeLists.discover(fragment, cb), false));
+        GridPage page = new GridPage(host, h, list);
+        page.onBack = host::openChannels;
+        return page;
+    }
+
+    /** 直播 channel card page: rooms of the native category grid; OK enters through the native card. */
+    public static GridPage liveChannel(TvUi.Host host, String title, final View grid) {
+        Header h = new Header();
+        h.title = title == null || title.isEmpty() ? "直播" : title;
+        h.circle = false; h.icon = "live_tv";
+        final String category = h.title;
+        ArrayList<Tab> list = new ArrayList<>();
+        list.add(new Tab(h.title, "暂时没有直播", cb -> NativeLists.liveRooms(grid, category, cb), false));
+        GridPage page = new GridPage(host, h, list);
+        page.onBack = host::openChannels;
         return page;
     }
 
@@ -369,7 +400,7 @@ public final class GridPage implements TvUi.Layer {
         boolean first = event.getRepeatCount() == 0;
         switch (code) {
             case KeyEvent.KEYCODE_BACK: case KeyEvent.KEYCODE_ESCAPE:
-                if (first) host.close(owner);
+                if (first) { host.close(owner); if (onBack != null) onBack.run(); }
                 return true;
             case KeyEvent.KEYCODE_DPAD_UP: up(); return true;
             case KeyEvent.KEYCODE_DPAD_DOWN: down(); return true;
@@ -788,7 +819,7 @@ public final class GridPage implements TvUi.Layer {
             NativeLists.Card card = (NativeLists.Card) item;
             cover = card.cover;
             text = !card.title.isEmpty() ? card.title : card.author.isEmpty() ? "" : "@" + card.author;
-            badge = card.likes >= 0 ? "♥ " + TvStyle.count(card.likes) : "";
+            badge = !card.badge.isEmpty() ? card.badge : card.likes >= 0 ? "♥ " + TvStyle.count(card.likes) : "";
         } else if (item instanceof WatchHistory.Entry) {
             WatchHistory.Entry e = (WatchHistory.Entry) item;
             cover = e.cover;

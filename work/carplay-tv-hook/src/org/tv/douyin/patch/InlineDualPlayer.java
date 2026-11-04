@@ -170,7 +170,10 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
             Activity activity = resumed.get();
             boolean accepted = false;
             try {
-                if (activity != null && !activity.isFinishing() && isEnabled(activity)) {
+                // 短剧 (ImmersiveVideoActivity) keeps the original player from the start: its pages carry
+                // no cover, a SurfaceView twin and the native episode panel, none of which the dual
+                // player models. Not a fallback: that Activity is simply never taken over.
+                if (activity != null && !activity.isFinishing() && isEnabled(activity) && !TvActivities.isTheater(activity)) {
                     InlineDualPlayer player = players.get(activity);
                     if (player == null || player.closed) { player = new InlineDualPlayer(activity); players.put(activity, player); }
                     accepted = player.interceptPlay(aweme, position, attach, speed);

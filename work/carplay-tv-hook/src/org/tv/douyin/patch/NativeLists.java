@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.view.View;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
@@ -135,8 +136,15 @@ public final class NativeLists {
         /** Native digg count, or -1 when unknown. */
         public final long likes;
         final int enterprise;
+        /** Live room card (直播 channel grid): native room id and "N 人在看"; 0 / "" for videos. */
+        public final long roomId;
+        public final String badge;
         Card(Object aweme, String aid, String title, String author, String cover, long likes, int enterprise) {
+            this(aweme, aid, title, author, cover, likes, enterprise, 0, "");
+        }
+        Card(Object aweme, String aid, String title, String author, String cover, long likes, int enterprise, long roomId, String badge) {
             this.aweme = aweme; this.aid = aid; this.title = title; this.author = author; this.cover = cover; this.likes = likes; this.enterprise = enterprise;
+            this.roomId = roomId; this.badge = badge == null ? "" : badge;
         }
     }
 
@@ -209,6 +217,83 @@ public final class NativeLists {
         return s;
     }
 
+    /**
+     * 发现 channel: the native DiscoveryFragment's own list model (BasePresenter.f, a BaseListModel),
+     * shown as our grid. Cards open through the fragment's click handler (Q4) so the detail page
+     * pages through this same list; more pages come from scrolling the native grid.
+     */
+    public static Source discover(Object fragment, Callback callback) {
+        Object presenter = fieldOrNull(fragment, "M"), model = presenter == null ? null : fieldOrNull(presenter, "f");
+        if (model == null || pageGrid(fragment) == null) return Source.failed(callback, UNAVAILABLE);
+        final Source s = new Source(Source.BASE, model, null, "", -1, false, false, "", "", callback);
+        s.nativePage = fragment;
+        s.startedAt = SystemClock.uptimeMillis();
+        MAIN.post(new Runnable() { @Override public void run() {
+            if (s.released) return;
+            if (!s.items().isEmpty()) s.success();
+            else MAIN.postDelayed(new Runnable() { @Override public void run() { if (!s.released && !s.loaded) { if (s.items().isEmpty()) s.error(LOAD_FAILED); else s.success(); } } }, 10000);
+        } });
+        return s;
+    }
+
+    /** 直播 channel: the native room grid (RecyclerView over a paged list) of the current category. */
+    public static Source liveRooms(View grid, String category, Callback callback) {
+        if (grid == null) return Source.failed(callback, UNAVAILABLE);
+        Source s = new Source(Source.GRID, null, null, "", -1, false, false, "", "", callback);
+        s.grid = grid;
+        s.category = category == null ? "" : category;
+        s.startedAt = SystemClock.uptimeMillis();
+        s.loading = true;
+        MAIN.post(s.pollTask);
+        return s;
+    }
+
+    /** The grid RecyclerView of a native DiscoveryFragment (field I). */
+    static View pageGrid(Object fragment) { Object v = fieldOrNull(fragment, "I"); return v instanceof View ? (View) v : null; }
+
+    /** Native live grid items (adapter.a = AsyncPagedListDiffer, f/g = current list); copy, ≤ 200. */
+    static List<Object> liveItems(View grid) {
+        ArrayList<Object> out = new ArrayList<>();
+        try {
+            Object adapter = grid == null ? null : grid.getClass().getMethod("getAdapter").invoke(grid);
+            Object differ = adapter == null ? null : fieldOrNull(adapter, "a");
+            Object list = differ == null ? null : fieldOrNull(differ, "f");
+            if (!(list instanceof List)) list = differ == null ? null : fieldOrNull(differ, "g");
+            if (!(list instanceof List)) return out;
+            List<?> items = (List<?>) list;
+            for (int i = 0, n = Math.min(items.size(), 200); i < n; i++) { Object it = items.get(i); if (it != null) out.add(it); }
+        } catch (Throwable unavailable) { out.clear(); }
+        return out;
+    }
+
+    static long roomId(Object item) {
+        Object room = item == null ? null : optional(item, "getRoom");
+        return room == null ? 0 : number(optional(room, "getId"));
+    }
+
+    /** Card for one native live grid item: cover, title (or owner), "N 人在看". Null without a room. */
+    static Card roomCard(Object item) {
+        Object room = item == null ? null : optional(item, "getRoom");
+        if (room == null) return null;
+        long id = number(optional(room, "getId"));
+        if (id <= 0) return null;
+        Object owner = optional(room, "getOwner");
+        String name = owner == null ? "" : text(optional(owner, "getNickName"));
+        String title = text(optional(room, "getTitle")).replaceAll("[\\p{Cntrl}\\s]+", " ").trim();
+        String cover = text(optional(room, "getCoverUrl"));
+        long viewers = number(optional(room, "getUserCount"));
+        String badge = viewers > 0 ? TvStyle.count(viewers) + " 人在看" : "直播中";
+        return new Card(item, "", title.isEmpty() ? name : title, name, cover, -1, 0, id, badge);
+    }
+
+    private static Object fieldOrNull(Object target, String name) {
+        if (target == null) return null;
+        for (Class<?> t = target.getClass(); t != null; t = t.getSuperclass()) {
+            try { return t.getField(name).get(target); } catch (NoSuchFieldException absent) { /* parent */ } catch (Throwable other) { return null; }
+        }
+        return null;
+    }
+
     private static Source profile(String uid, int type, boolean self, Callback callback) {
         if (!main()) return Source.failed(callback, UNAVAILABLE);
         if (uid == null || uid.isEmpty()) return Source.failed(callback, self ? NOT_LOGGED_IN : UNAVAILABLE);
@@ -235,7 +320,13 @@ public final class NativeLists {
 
     /** One paged native list. Main thread only. */
     public static final class Source {
-        static final int BASE = 0, ILIST = 1, FAILED = 2;
+        static final int BASE = 0, ILIST = 1, FAILED = 2, GRID = 3;
+        /** Native channel page backing this source (发现 DiscoveryFragment / 直播 room grid), or null. */
+        private Object nativePage;
+        private View grid;
+        private int seenCount = -1;
+        private long moreAt, startedAt;
+        private String category = "";
         private final int mode;
         private final Object model, param;
         private final String uid, contextKey, contextId;
@@ -268,6 +359,7 @@ public final class NativeLists {
         public boolean released() { return released; }
         /** True when the native model reports more pages. */
         public boolean hasMore() {
+            if (mode == GRID) return grid != null && grid.isAttachedToWindow() && liveItems(grid).size() < 200;
             if (model == null) return false;
             try { Object v = model.getClass().getMethod(mode == ILIST ? "g" : "k").invoke(model); return Boolean.TRUE.equals(v); }
             catch (Throwable unavailable) { return false; }
@@ -276,6 +368,7 @@ public final class NativeLists {
         /** Current native list converted to Cards (or Persons for following). */
         public List<Object> items() {
             ArrayList<Object> out = new ArrayList<>();
+            if (mode == GRID) { for (Object room : liveItems(grid)) { Card c = roomCard(room); if (c != null) out.add(c); } return out; }
             if (model == null) return out;
             Object raw;
             try { raw = model.getClass().getMethod(mode == ILIST ? "d" : "i").invoke(model); }
@@ -297,6 +390,7 @@ public final class NativeLists {
         public boolean more() { return hasMore() && request(LOAD_MORE); }
 
         private boolean request(int kind) {
+            if (nativePage != null || mode == GRID) return kind == LOAD_MORE && nativeMore();
             if (!main() || released || model == null || loading || busy()) return false;
             final int my = ++ticket;
             try {
@@ -401,6 +495,7 @@ public final class NativeLists {
          * the native router accepted the route. Following sources cannot be opened.
          */
         public boolean open(Activity activity, Card card) {
+            if ((nativePage != null || mode == GRID) && card != null) return openNative(activity, card);
             if (!main() || released || model == null || people || activity == null || activity.isFinishing() || card == null || !validId(card.aid)) return false;
             long now = SystemClock.uptimeMillis();
             if (now - lastOpen < 800) return false;
@@ -449,8 +544,91 @@ public final class NativeLists {
         }
 
         /** Stops callbacks and detaches the listener from the native model. Idempotent. */
+        // ------------------------------------------------------------ native channel pages
+
+        /** Asks the native page for its next page the way a user does: its grid scrolls to the end. */
+        private boolean nativeMore() {
+            if (!main() || released) return false;
+            View recycler = nativePage != null ? pageGrid(nativePage) : grid;
+            if (recycler == null || !recycler.isAttachedToWindow()) return false;
+            long now = SystemClock.uptimeMillis();
+            if (now - moreAt < 1500) return false;
+            moreAt = now;
+            try {
+                Object adapter = recycler.getClass().getMethod("getAdapter").invoke(recycler);
+                int count = adapter == null ? 0 : ((Number) adapter.getClass().getMethod("getItemCount").invoke(adapter)).intValue();
+                if (count <= 0) return false;
+                recycler.getClass().getMethod("scrollToPosition", int.class).invoke(recycler, count - 1);
+            } catch (Throwable unavailable) { return false; }
+            loading = true;
+            if (mode == GRID) poll(); // the paged list reports nothing: compare counts
+            return true;
+        }
+
+        /** Opens a card through the native page's own click path (login/network checks, list handoff). */
+        private boolean openNative(Activity activity, final Card card) {
+            if (!main() || released || activity == null || activity.isFinishing()) return false;
+            long now = SystemClock.uptimeMillis();
+            if (now - lastOpen < 800) return false;
+            lastOpen = now;
+            try {
+                if (nativePage != null) {
+                    // DiscoveryFragment.Q4(View, Aweme, String): AwemeManager.c = this list, then
+                    // aweme://aweme/detail/{aid}, so 上下 in the detail page moves through this list.
+                    Method q4 = null;
+                    for (Method m : nativePage.getClass().getMethods()) if (m.getName().equals("Q4") && m.getParameterTypes().length == 3) { q4 = m; break; }
+                    View recycler = pageGrid(nativePage);
+                    if (q4 == null || card.aweme == null || recycler == null) return false;
+                    q4.invoke(nativePage, recycler, card.aweme, "");
+                    return true;
+                }
+                return clickRoom(activity, card.roomId, 0);
+            } catch (Throwable unavailable) { return false; }
+        }
+
+        /** Scrolls the native room grid to the room and clicks its bound card (native enter path). */
+        private boolean clickRoom(final Activity activity, final long roomId, final int attempt) {
+            if (grid == null || !grid.isAttachedToWindow() || roomId <= 0) return false;
+            try {
+                List<Object> rooms = liveItems(grid);
+                long[] ids = new long[rooms.size()];
+                int position = -1;
+                for (int i = 0; i < rooms.size(); i++) { ids[i] = roomId(rooms.get(i)); if (ids[i] == roomId) position = i; }
+                if (position < 0) return false;
+                if (attempt == 0) grid.getClass().getMethod("scrollToPosition", int.class).invoke(grid, position);
+                Object holder = grid.getClass().getMethod("findViewHolderForAdapterPosition", int.class).invoke(grid, position);
+                Object item = holder == null ? null : holder.getClass().getField("itemView").get(holder);
+                if (item instanceof View && ((View) item).isAttachedToWindow() && ((View) item).hasOnClickListeners()) {
+                    LiveEntry.noteEntry(LiveEntry.ORIGIN_CHANNEL, category);
+                    LiveEntry.noteRooms(ids, roomId); // 上下 inside the room walks this grid
+                    return ((View) item).performClick();
+                }
+                if (attempt < 8) {
+                    MAIN.postDelayed(new Runnable() { @Override public void run() { if (!released) clickRoom(activity, roomId, attempt + 1); } }, 60);
+                    return true;
+                }
+            } catch (Throwable unavailable) { /* fall through */ }
+            return false;
+        }
+
+        /** GRID mode: the native paged list has no listener we can join; report changes ~2×/s. */
+        private void poll() {
+            MAIN.removeCallbacks(pollTask);
+            MAIN.postDelayed(pollTask, 500);
+        }
+        private final Runnable pollTask = new Runnable() { @Override public void run() {
+            if (released || mode != GRID) return;
+            int count = liveItems(grid).size();
+            long now = SystemClock.uptimeMillis();
+            if (count != seenCount) { seenCount = count; loading = false; if (count > 0) success(); }
+            else if (count == 0 && now - startedAt > 10000) { loading = false; error(LOAD_FAILED); return; }
+            else if (loading && now - moreAt > 4000) { loading = false; success(); }
+            MAIN.postDelayed(this, 500);
+        } };
+
         public void release() {
             if (released) return;
+            MAIN.removeCallbacks(pollTask);
             released = true;
             callback = null;
             ticket++;
