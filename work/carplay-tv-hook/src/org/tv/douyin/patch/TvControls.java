@@ -194,7 +194,7 @@ public final class TvControls implements TvUi.Host {
     /** The native consent overlay (PrivacyControls, inside android.R.id.content) is showing. */
     private boolean consent;
     private int coverPos = -1;
-    private long lastCoverToggle, nonFeedSince, feedMissingSince, followEnteredAt, followingLoadedAt, stackChangedAt;
+    private long lastCoverToggle, nonFeedSince, feedMissingSince, followEnteredAt, followingLoadedAt, followingAskedAt, stackChangedAt;
     private View tintItem;
     private NativeLists.Source followingSource;
 
@@ -733,13 +733,25 @@ public final class TvControls implements TvUi.Host {
         if (!follow) { if (hud != null) hud.showFollowStrip(null); return; }
         followEnteredAt = SystemClock.uptimeMillis();
         showFollowStrip();
+        ensureFollowing();
+    }
+
+    /**
+     * Load (or reload) the native following list behind the strip and 只看某人: again after a failure
+     * (at most every 10 s) or when it is older than 2 minutes. Logged in only.
+     */
+    private void ensureFollowing() {
         if (!NativeLists.loggedIn()) return;
-        if (followingSource == null || followingSource.released()) {
+        long now = SystemClock.uptimeMillis();
+        boolean failed = followingSource != null && !followingSource.isLoading() && !followingSource.loaded();
+        if (followingSource == null || followingSource.released() || failed && now - followingAskedAt > 10000) {
+            if (followingSource != null) followingSource.release();
+            followingAskedAt = now;
             followingSource = NativeLists.following(new NativeLists.Callback() {
                 @Override public void onLoaded(List<?> items, boolean hasMore) { followingLoaded(items); }
                 @Override public void onError(String message) { Log.i(TAG, "following list unavailable: " + message); }
             });
-        } else if (SystemClock.uptimeMillis() - followingLoadedAt > 120000 && !followingSource.isLoading()) followingSource.refresh();
+        } else if (now - followingLoadedAt > 120000 && !followingSource.isLoading()) followingSource.refresh();
     }
 
     private void followingLoaded(List<?> items) {
@@ -753,8 +765,12 @@ public final class TvControls implements TvUi.Host {
             try { live = FullscreenHud.authorLive(p.user); } catch (Throwable ignored) {}
             Object avatar = null;
             try { avatar = VideoActions.avatarOf(p.user); } catch (Throwable ignored) {}
-            panel.add(new VideoPanel.Person(p.nickname, avatar, p.uid, p.secUid, live, p.awemeCount));
-            try { strip.add(FullscreenHud.StripPerson.fromUser(p.user)); } catch (Throwable ignored) {}
+            VideoPanel.Person person = new VideoPanel.Person(p.nickname, avatar, p.uid, p.secUid, live, p.awemeCount);
+            panel.add(person);
+            try {
+                FullscreenHud.StripPerson shown = FullscreenHud.StripPerson.fromUser(p.user);
+                if (shown != null) strip.add(new FullscreenHud.StripPerson(shown.name, shown.avatar, shown.live, person));
+            } catch (Throwable ignored) {}
         }
         followPeople = Collections.unmodifiableList(panel);
         followStrip = Collections.unmodifiableList(strip);
@@ -769,7 +785,7 @@ public final class TvControls implements TvUi.Host {
         ArrayList<FullscreenHud.StripPerson> people = new ArrayList<>();
         HashSet<String> names = new HashSet<>();
         try {
-            for (FollowActions.Item room : FollowActions.items(activity)) { if (names.add(room.title)) people.add(new FullscreenHud.StripPerson(room.title, null, true)); }
+            for (FollowActions.Item room : FollowActions.items(activity)) { if (names.add(room.title)) people.add(new FullscreenHud.StripPerson(room.title, null, true, room)); }
         } catch (Throwable ignored) {}
         for (FullscreenHud.StripPerson p : followStrip) if (p != null && names.add(p.name)) people.add(p);
         if (!people.isEmpty()) hud.showFollowStrip(people);
@@ -1218,6 +1234,7 @@ public final class TvControls implements TvUi.Host {
             }
             return false;
         }
+        if (hud != null && hud.stripActive() && stripKey(e, code, down, first)) return true;
         switch (code) {
             case KeyEvent.KEYCODE_DPAD_UP: case KeyEvent.KEYCODE_DPAD_DOWN:
             case KeyEvent.KEYCODE_CHANNEL_UP: case KeyEvent.KEYCODE_CHANNEL_DOWN:
@@ -1247,6 +1264,50 @@ public final class TvControls implements TvUi.Host {
             default:
                 return false;
         }
+    }
+
+    /**
+     * The 关注 avatar strip is up: ← → move between people, 确定 picks (全部 / 进入直播间 / 只看TA),
+     * ↑ ↓ 返回 close it. Other keys keep their feed meaning.
+     */
+    private boolean stripKey(KeyEvent e, int code, boolean down, boolean first) {
+        switch (code) {
+            case KeyEvent.KEYCODE_DPAD_LEFT: case KeyEvent.KEYCODE_DPAD_RIGHT:
+                if (down) { consume(e, HOST_OWNER); hud.stripMove(code == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : -1); }
+                return true;
+            case KeyEvent.KEYCODE_DPAD_CENTER: case KeyEvent.KEYCODE_ENTER: case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                if (down) { consume(e, HOST_OWNER); if (first) pickFromStrip(); }
+                return true;
+            case KeyEvent.KEYCODE_DPAD_UP: case KeyEvent.KEYCODE_DPAD_DOWN: case KeyEvent.KEYCODE_BACK: case KeyEvent.KEYCODE_ESCAPE:
+                if (down) { consume(e, HOST_OWNER); if (first) hud.dismissStrip(); }
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private void pickFromStrip() {
+        FullscreenHud.StripPerson picked = hud.stripPick();
+        Object tag = picked == null ? null : picked.tag;
+        if (picked == null) { allFeed(); return; }
+        if (tag instanceof FollowActions.Item) {
+            FollowActions.Item room = (FollowActions.Item) tag;
+            boolean accepted;
+            try { LiveEntry.noteEntry(LiveEntry.ORIGIN_FOLLOW, "我关注的直播"); LiveEntry.noteFollowRooms(activity, room.roomId); accepted = FollowActions.click(activity, room.key); }
+            catch (Throwable unavailable) { accepted = false; }
+            if (!accepted) hint("暂时无法进入直播间");
+            return;
+        }
+        if (tag instanceof VideoPanel.Person) { onlyPerson((VideoPanel.Person) tag); return; }
+        hint("暂时无法只看这个人");
+    }
+
+    /** ↑ on the first video of 关注: bring the avatar strip back for picking. False when nobody to show. */
+    private boolean openFollowStrip() {
+        ensureFollowing();
+        if (hud == null || !stack.isEmpty()) return false;
+        showFollowStrip();
+        return hud.stripActive();
     }
 
     // ---- OK: short press = pause/resume, long press = like
@@ -1369,7 +1430,7 @@ public final class TvControls implements TvUi.Host {
             if (adapter == null) { hint("这个页面暂时不能切换视频"); return; }
             int count = ((Number) adapter.getClass().getMethod("getItemCount").invoke(adapter)).intValue();
             int next = now + delta;
-            if (next < 0) { hint("已经是第一条"); return; }
+            if (next < 0) { if (!(inFollow && openFollowStrip())) hint("已经是第一条"); return; }
             if (next >= count) { hint(count == 0 ? ChannelDirectory.EMPTY_HINT : "正在加载更多"); return; }
             long sequence = ++switchSequence, started = SystemClock.uptimeMillis();
             Log.i(TAG, "remoteSwitch=begin seq=" + sequence + " from=" + now + " to=" + next + " eventAgeMs=" + Math.max(0, started - eventTime));

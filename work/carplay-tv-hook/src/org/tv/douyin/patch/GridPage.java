@@ -79,16 +79,33 @@ public final class GridPage implements TvUi.Layer {
 
     interface SourceFactory { NativeLists.Source create(NativeLists.Callback callback); }
 
+    /**
+     * A tab backed by one category page of a native section (直播 / 发现): the native section must
+     * show that category (its own tab strip) before the category's list can be read or opened. Only
+     * one native category is current at a time, so switching tabs releases the other tab's source.
+     * Main thread.
+     */
+    public interface NativeTab {
+        /** Ask the native section to show this category; false when that is impossible. */
+        boolean select();
+        /** The category is current natively and its list view is ready: its source, else null (no side effects). */
+        NativeLists.Source open(NativeLists.Callback callback);
+    }
+    private static final long NATIVE_TAB_TIMEOUT_MS = 4000, NATIVE_TAB_POLL_MS = 100;
+
     private static final class Tab {
         final String label, empty;
         final SourceFactory factory;
+        final NativeTab nativeTab;
+        long nativeDeadline;
         final boolean history;
         NativeLists.Source source;
         List<Object> items = new ArrayList<>();
         boolean hasMore, loading, failed, loaded, moreRequested;
         int focus;
         long historyVersion = -1;
-        Tab(String label, String empty, SourceFactory factory, boolean history) { this.label = label; this.empty = empty; this.factory = factory; this.history = history; }
+        Tab(String label, String empty, SourceFactory factory, boolean history) { this.label = label; this.empty = empty; this.factory = factory; this.history = history; this.nativeTab = null; }
+        Tab(String label, String empty, NativeTab nativeTab) { this.label = label; this.empty = empty; this.factory = null; this.history = false; this.nativeTab = nativeTab; }
     }
 
     private final TvUi.Host host;
@@ -200,6 +217,36 @@ public final class GridPage implements TvUi.Layer {
         GridPage page = new GridPage(host, h, list);
         page.onBack = host::openChannels;
         return page;
+    }
+
+    /**
+     * 直播 channel card page with one tab per native live category (the native page's own order);
+     * ← → on the tabs switch the native category first, then read its room grid. OK enters through
+     * the native card. BACK returns to the channel list.
+     */
+    public static GridPage liveChannel(TvUi.Host host, List<String> labels, List<NativeTab> categories, int initial) {
+        Header h = new Header();
+        h.title = "直播"; h.circle = false; h.icon = "live_tv";
+        GridPage page = new GridPage(host, h, nativeTabs(labels, categories, "暂时没有直播"));
+        page.tab = Math.max(0, Math.min(initial, page.tabs.size() - 1));
+        page.onBack = host::openChannels;
+        return page;
+    }
+
+    /** 发现 channel card page with one tab per native discovery channel; same rules as {@link #liveChannel(TvUi.Host, List, List, int)}. */
+    public static GridPage discoverChannel(TvUi.Host host, List<String> labels, List<NativeTab> channels, int initial) {
+        Header h = new Header();
+        h.title = "发现"; h.circle = false; h.icon = "explore";
+        GridPage page = new GridPage(host, h, nativeTabs(labels, channels, "暂时没有视频"));
+        page.tab = Math.max(0, Math.min(initial, page.tabs.size() - 1));
+        page.onBack = host::openChannels;
+        return page;
+    }
+
+    private static List<Tab> nativeTabs(List<String> labels, List<NativeTab> natives, String empty) {
+        ArrayList<Tab> list = new ArrayList<>();
+        for (int i = 0; i < labels.size() && i < natives.size(); i++) list.add(new Tab(labels.get(i), empty, natives.get(i)));
+        return list;
     }
 
     /** 直播 channel card page: rooms of the native category grid; OK enters through the native card. */
@@ -389,6 +436,7 @@ public final class GridPage implements TvUi.Layer {
     }
 
     @Override public void onClose() {
+        root.removeCallbacks(nativePump);
         unwatchWindowFocus();
         backdrop.pause();
         released = true;
@@ -506,6 +554,7 @@ public final class GridPage implements TvUi.Layer {
         t.loading = true;
         if (t.source != null && !t.source.released() && t.source.refresh()) { render(); return; }
         if (t.source != null) t.source.release();
+        if (t.nativeTab != null) { t.source = null; startNative(t); render(); return; }
         t.source = t.factory == null ? null : t.factory.create(callbackFor(t));
         render();
     }
@@ -546,6 +595,7 @@ public final class GridPage implements TvUi.Layer {
         tab = Math.max(0, Math.min(index, tabs.size() - 1));
         Tab t = current();
         if (t.history) { loadHistory(t); }
+        else if (t.nativeTab != null) { if (t.source == null) startNative(t); }
         else if (t.source == null && t.factory != null) {
             t.loading = true;
             t.failed = false;
@@ -554,6 +604,37 @@ public final class GridPage implements TvUi.Layer {
         adapter.notifyDataSetChanged();
         int row = t.focus / COLUMNS;
         if (row > 0) list.setSelectionFromTop(row, 0); else list.setSelection(0);
+    }
+
+    private final Runnable nativePump = this::pumpNative;
+
+    /** Make {@code t}'s native category current, then wait (bounded) for its list to be readable. */
+    private void startNative(Tab t) {
+        for (Tab other : tabs) {
+            if (other == t || other.nativeTab == null || other.source == null) continue;
+            other.source.release(); other.source = null; other.loading = false; other.moreRequested = false;
+        }
+        t.loading = true; t.failed = false;
+        t.nativeDeadline = android.os.SystemClock.uptimeMillis() + NATIVE_TAB_TIMEOUT_MS;
+        boolean asked;
+        try { asked = t.nativeTab.select(); } catch (Throwable unavailable) { asked = false; }
+        if (!asked) { t.nativeDeadline = 0; } // the next pump reports the failure unless it is already current
+        pumpNative();
+    }
+
+    private void pumpNative() {
+        root.removeCallbacks(nativePump);
+        Tab t = current();
+        if (released || t.nativeTab == null || t.source != null) return;
+        NativeLists.Source source;
+        try { source = t.nativeTab.open(callbackFor(t)); } catch (Throwable unavailable) { source = null; }
+        if (source != null) { t.source = source; return; }
+        if (android.os.SystemClock.uptimeMillis() >= t.nativeDeadline) {
+            t.loading = false; t.failed = true;
+            if (t == current()) render();
+            return;
+        }
+        root.postDelayed(nativePump, NATIVE_TAB_POLL_MS);
     }
 
     private void loadHistory(Tab t) {

@@ -47,8 +47,8 @@ import java.util.WeakHashMap;
  * <p>What it draws, all inside the 96×54 safe area at 1920×1080 design pixels:
  * <ul>
  * <li>right rail, the native item's own column (layout 0x7f0d0067 b-c) scaled for the TV and moved
- * inside the safe area: bottom-anchored at right 96 / bottom 72 (lifted above the progress bar while
- * it shows), 84px author avatar with a 4px white ring and a red "+" badge (not followed) or a white
+ * inside the safe area: right 96, vertically centred (lifted only if it would touch the progress bar
+ * while that shows), 84px author avatar with a 4px white ring and a red "+" badge (not followed) or a white
  * check badge (followed), or a red ring and "直播中" when live; then like / comment / favourite drawn
  * with the native drawables (heart 0x7f0801a3, red 0x7f0801a2 when liked; bubble 0x7f0801a0; star
  * 0x7f0801a8, gold 0x7f08019f when favourited; FeedRightLikePresenter etc.), counts below, and the
@@ -123,7 +123,7 @@ public final class FullscreenHud {
     public static final String PREFS = "tv_playback", KEY_LONG_PRESS_HINT = "hint_long_press_v5";
 
     private static final long CAPTION_COLLAPSE_MS = 3000, PROGRESS_LINGER_MS = 2000, KEY_HINT_MS = 3000;
-    private static final long LONG_PRESS_HINT_MS = 4000, STRIP_MS = 4000, CHIP_MS = 1500;
+    private static final long LONG_PRESS_HINT_MS = 4000, STRIP_MS = 6000, CHIP_MS = 1500;
     private static final int PROGRESS_HIDDEN = 0, PROGRESS_TRANSIENT = 1, PROGRESS_PAUSED = 2;
     private static final int RING_NONE = 0, RING_WHITE = 1, RING_LIVE = 2;
     private static final int STRIP_MAX = 11;
@@ -132,7 +132,7 @@ public final class FullscreenHud {
     static final String NATIVE_LIKE = "APKTOOL_RENAMED_0x7f0801a3", NATIVE_LIKED = "APKTOOL_RENAMED_0x7f0801a2",
             NATIVE_COMMENT = "APKTOOL_RENAMED_0x7f0801a0", NATIVE_FAVORITE = "APKTOOL_RENAMED_0x7f0801a8",
             NATIVE_FAVORITED = "APKTOOL_RENAMED_0x7f08019f", NATIVE_DISC = "APKTOOL_RENAMED_0x7f0801b5";
-    private static final int RAIL_ICON = 68, DISC = 84, DISC_COVER = 46, RAIL_BOTTOM = 72;
+    private static final int RAIL_ICON = 68, DISC = 84, DISC_COVER = 46;
     /** The disc turns at 20 steps a second (one turn in 8 s): enough for a slow disc, and it never
      * asks the window for a full 60 Hz redraw on top of the video. */
     private static final long SPIN_FRAME_MS = 50; private static final float SPIN_STEP = 2.25f;
@@ -155,15 +155,18 @@ public final class FullscreenHud {
         /** UrlModel (or any object with public getUrlList()), a String URL, or null. */
         public final Object avatar;
         public final boolean live;
-        public StripPerson(String name, Object avatar, boolean live) {
-            this.name = name == null ? "" : name.trim(); this.avatar = avatar; this.live = live;
+        /** Host data for picking this person (a followed live room or a followed user); not drawn. */
+        public final Object tag;
+        public StripPerson(String name, Object avatar, boolean live) { this(name, avatar, live, null); }
+        public StripPerson(String name, Object avatar, boolean live, Object tag) {
+            this.name = name == null ? "" : name.trim(); this.avatar = avatar; this.live = live; this.tag = tag;
         }
         /** From a native com.ss.android.ugc.aweme.profile.model.User: nickname, avatar thumb, live via LiveUtils. */
         public static StripPerson fromUser(Object user) {
             if (user == null) return null;
             String name = text(call(user, "getNickname"));
             if (name.isEmpty()) name = text(call(user, "getNickName"));
-            return new StripPerson(name, call(user, "getAvatarThumb"), authorLive(user));
+            return new StripPerson(name, call(user, "getAvatarThumb"), authorLive(user), null);
         }
     }
 
@@ -203,6 +206,11 @@ public final class FullscreenHud {
     private final Runnable tipTimeout = new Runnable() { @Override public void run() { TvStyle.exit(tip, 0, null); } };
     private final Runnable chipTimeout = new Runnable() { @Override public void run() { TvStyle.exit(chip, 0, null); } };
     private final Runnable stripTimeout = new Runnable() { @Override public void run() { hideStrip(true); } };
+    /** Picker state of the 关注 strip: its items (index 0 = 全部) and the focused one. */
+    private final ArrayList<View> stripItems = new ArrayList<>();
+    private final ArrayList<StripPerson> stripPeople = new ArrayList<>();
+    private int stripFocus;
+    private boolean stripLeaving;
     private final Runnable spin = new Runnable() {
         @Override public void run() {
             if (!spinning) return;
@@ -288,10 +296,9 @@ public final class FullscreenHud {
         discCover = roundImage(c);
         disc.addView(discCover, TvStyle.frame(px(DISC_COVER), px(DISC_COVER), Gravity.CENTER));
         rail.addView(disc, margins(new LinearLayout.LayoutParams(px(DISC), px(DISC)), 0, 26, 0, 0));
-        // Bottom-right like the native column, inside the safe area; its foot lines up with the caption.
-        FrameLayout.LayoutParams rp = TvStyle.frame(-2, -2, Gravity.END | Gravity.BOTTOM);
+        // Right edge of the safe area, vertically centred.
+        FrameLayout.LayoutParams rp = TvStyle.frame(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL);
         rp.rightMargin = px(TvStyle.SAFE_X) - px(9); // ring halo is outside the 84px avatar, like CSS box-shadow
-        rp.bottomMargin = px(RAIL_BOTTOM);
         root.addView(rail, rp);
 
         // ---- progress (spec .pausebar)
@@ -347,7 +354,7 @@ public final class FullscreenHud {
         keyHint.addView(hintIcon(c, "keyboard_return"), margins(new LinearLayout.LayoutParams(-2, -2), 32, 0, 0, 0));
         keyHint.addView(hintText(c, "换频道"), margins(new LinearLayout.LayoutParams(-2, -2), 8, 0, 0, 0));
         FrameLayout.LayoutParams kp = TvStyle.frame(-2, -2, Gravity.BOTTOM | Gravity.END);
-        kp.rightMargin = px(TvStyle.SAFE_X) - px(9) + px(102) + px(36); kp.bottomMargin = px(72);
+        kp.rightMargin = px(TvStyle.SAFE_X); kp.bottomMargin = px(72);
         root.addView(keyHint, kp);
 
         // ---- long-press hint (spec .tip)
@@ -584,21 +591,63 @@ public final class FullscreenHud {
         }
         if (ordered.isEmpty() || !visible) { hideStrip(false); return; }
         Context c = activity;
-        strip.removeAllViews();
+        strip.removeAllViews(); stripItems.clear(); stripPeople.clear();
         TextView all = TvStyle.text(c, "全部", 26, TvStyle.INK, true);
-        all.setPadding(px(10), 0, px(10), 0);
+        all.setGravity(Gravity.CENTER);
+        all.setPadding(px(22), px(10), px(22), px(10));
         strip.addView(all, new LinearLayout.LayoutParams(-2, -2));
+        stripItems.add(all);
         int n = Math.min(STRIP_MAX, ordered.size());
-        for (int i = 0; i < n; i++) strip.addView(stripPerson(c, ordered.get(i)), margins(new LinearLayout.LayoutParams(px(104), -2), 26, 0, 0, 0));
+        for (int i = 0; i < n; i++) {
+            View item = stripPerson(c, ordered.get(i));
+            item.setPadding(px(4), px(4), px(4), px(6));
+            strip.addView(item, margins(new LinearLayout.LayoutParams(px(112), -2), 18, 0, 0, 0));
+            stripItems.add(item); stripPeople.add(ordered.get(i));
+        }
         strip.addView(new View(c), new LinearLayout.LayoutParams(0, 1, 1f));
         LinearLayout hint = TvStyle.line(c);
-        hint.addView(keycap(c, "菜单", true));
-        hint.addView(TvStyle.text(c, "选人", 22, 0xffc3c9d6, false));
+        hint.addView(TvStyle.text(c, "← → 选人 · 确定 只看TA · ↓ 回到视频", 22, 0xffc3c9d6, false));
         strip.addView(hint, margins(new LinearLayout.LayoutParams(-2, -2), 26, 0, 0, 0));
-        stripShown = true;
+        stripFocus = 0;
+        paintStripFocus();
+        stripShown = true; stripLeaving = false;
         TvStyle.enter(strip, 0);
         applyVisibility();
         ui.postDelayed(stripTimeout, STRIP_MS);
+    }
+
+    /** True while the 关注 strip is on screen: ← → / 确定 / 返回 belong to it (host routes them here). */
+    public boolean stripActive() { return !released && stripShown && !stripLeaving && strip.getVisibility() == View.VISIBLE && !stripItems.isEmpty(); }
+
+    /** Moves the strip focus (no wrap) and keeps the strip up while the user is choosing. */
+    public void stripMove(int delta) {
+        if (!stripActive()) return;
+        int next = Math.max(0, Math.min(stripItems.size() - 1, stripFocus + delta));
+        ui.removeCallbacks(stripTimeout); ui.postDelayed(stripTimeout, STRIP_MS);
+        if (next == stripFocus) return;
+        stripFocus = next;
+        paintStripFocus();
+    }
+
+    /** The focused strip person, or null for 全部. The strip closes. */
+    public StripPerson stripPick() {
+        StripPerson picked = stripFocus <= 0 || stripFocus > stripPeople.size() ? null : stripPeople.get(stripFocus - 1);
+        hideStrip(true);
+        return picked;
+    }
+
+    /** Closes the strip (返回 / ↑↓). */
+    public void dismissStrip() { hideStrip(true); }
+
+    private void paintStripFocus() {
+        for (int i = 0; i < stripItems.size(); i++) {
+            View v = stripItems.get(i);
+            boolean on = i == stripFocus;
+            v.setBackground(on ? TvStyle.round(activity, 0x40ffffff, 20) : null);
+            float scale = on ? 1.06f : 1f;
+            v.setScaleX(scale); v.setScaleY(scale);
+            if (v instanceof TextView) ((TextView) v).setTextColor(on ? TvStyle.INK : 0xccffffff);
+        }
     }
 
     /** Spec 07 right: top-left pill "只看 @某某" while the person mode plays; null clears it. */
@@ -983,12 +1032,13 @@ public final class FullscreenHud {
         if (progress && keyHint.getVisibility() == View.VISIBLE) { ui.removeCallbacks(keyHintTimeout); keyHint.animate().cancel(); keyHint.setVisibility(View.GONE); keyHint.setAlpha(1f); }
     }
 
-    /** While the bottom progress bar shows, the column (its disc sits in that band) moves up above it. */
+    /** While the bottom progress bar shows, the centred column moves up only if its foot would touch it. */
     private void liftRail(boolean progress) {
         float target = 0f;
-        if (progress) {
+        if (progress && rail.getHeight() > 0 && root.getHeight() > 0) {
             int band = progressBox.getHeight() > 0 ? progressBox.getHeight() : px(70);
-            target = -Math.max(0, px(64) + band + px(22) - px(RAIL_BOTTOM));
+            int barTop = root.getHeight() - px(64) - band;
+            target = -Math.max(0, rail.getBottom() + px(22) - barTop);
         }
         if (target == railLift) return;
         railLift = target;
@@ -1009,8 +1059,9 @@ public final class FullscreenHud {
 
     private void hideStrip(boolean animate) {
         ui.removeCallbacks(stripTimeout);
+        stripLeaving = true;
         if (!stripShown && strip.getVisibility() != View.VISIBLE) return;
-        Runnable done = new Runnable() { @Override public void run() { stripShown = false; strip.removeAllViews(); applyVisibility(); } };
+        Runnable done = new Runnable() { @Override public void run() { stripShown = false; strip.removeAllViews(); stripItems.clear(); stripPeople.clear(); applyVisibility(); } };
         if (animate) TvStyle.exit(strip, 0, done);
         else { strip.animate().cancel(); strip.setVisibility(View.GONE); strip.setAlpha(1f); strip.setTranslationX(0f); done.run(); }
     }
@@ -1131,22 +1182,6 @@ public final class FullscreenHud {
         return item;
     }
 
-    private TextView keycap(Context c, String label, boolean filled) {
-        TextView v = TvStyle.text(c, label, 22, TvStyle.INK, true);
-        v.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
-        v.setSingleLine(true);
-        if (filled) {
-            v.setBackground(TvStyle.round(c, 0x29ffffff, 10));
-            v.setPadding(px(12), px(2), px(12), px(2));
-        } else {
-            GradientDrawable d = TvStyle.round(c, 0x00000000, 8);
-            d.setStroke(px(2), 0x99ffffff);
-            v.setBackground(d);
-            v.setPadding(px(8), px(1), px(8), px(1));
-        }
-        v.setLayoutParams(margins(new LinearLayout.LayoutParams(-2, -2), 0, 0, 8, 0));
-        return v;
-    }
 
     private GradientDrawable glass(Context c, int color, int radius) {
         GradientDrawable d = TvStyle.round(c, color, radius);

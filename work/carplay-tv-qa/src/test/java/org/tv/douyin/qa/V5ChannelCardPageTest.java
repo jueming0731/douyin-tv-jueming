@@ -52,6 +52,23 @@ public class V5ChannelCardPageTest {
  private void settle(){for(int i=0;i<3;i++){ShadowLooper.shadowMainLooper().idleFor(Duration.ofMillis(400));layout();V5GalleryPreviewTest.paintCovers(app.getWindow().getDecorView());}}
  private void key(GridPage page,int code){page.key(new KeyEvent(KeyEvent.ACTION_DOWN,code));page.key(new KeyEvent(KeyEvent.ACTION_UP,code));ShadowLooper.shadowMainLooper().idleFor(Duration.ofMillis(900));layout();}
 
+ /** 直播 / 发现: categories are tabs; a tab is read only after its native category became current. */
+ @Test public void categoryTabsSelectTheNativeCategoryBeforeReadingIt(){
+  final int[] current={1};final List<String> calls=new ArrayList<>();final List<GridPage.NativeTab> tabs=new ArrayList<>();
+  for(int i=0;i<2;i++){final int me=i;tabs.add(new GridPage.NativeTab(){
+   @Override public boolean select(){calls.add("select"+me);current[0]=me;return true;}
+   @Override public NativeLists.Source open(NativeLists.Callback cb){calls.add("open"+me);return current[0]==me?NativeLists.liveRooms(grid,"c"+me,cb):null;}});}
+  GridPage page=GridPage.liveChannel(host,Arrays.asList("推荐","体育"),tabs,1);host.open(page);settle();
+  assertEquals("the native current category is read at once",Arrays.asList("select1","open1"),calls.subList(0,2));
+  assertTrue("every category is a tab",shows(page.view(),"推荐")&&shows(page.view(),"体育"));
+  calls.clear();key(page,KeyEvent.KEYCODE_DPAD_UP);key(page,KeyEvent.KEYCODE_DPAD_LEFT);
+  assertEquals("switching selects the native category first",Arrays.asList("select0","open0"),calls.subList(0,2));
+  calls.clear();key(page,KeyEvent.KEYCODE_DPAD_RIGHT);
+  assertEquals("and back again",Arrays.asList("select1","open1"),calls.subList(0,2));
+  key(page,KeyEvent.KEYCODE_BACK);assertEquals("BACK returns to the channel list",1,host.channelOpens);
+ }
+ private static boolean shows(View v,String text){if(v instanceof TextView&&v.isShown()&&text.contentEquals(((TextView)v).getText()))return true;if(v instanceof ViewGroup)for(int i=0;i<((ViewGroup)v).getChildCount();i++)if(shows(((ViewGroup)v).getChildAt(i),text))return true;return false;}
+
  @Test public void dramaCardsComeFromTheNativeGridAndOkClicksThatNativeCard()throws Exception{
   GridPage page=GridPage.dramaChannel(host,"短剧",grid);host.open(page);settle();
   assertNotNull("cards from the native album list",find(app.getWindow().getDecorView(),DRAMAS[1][0]));

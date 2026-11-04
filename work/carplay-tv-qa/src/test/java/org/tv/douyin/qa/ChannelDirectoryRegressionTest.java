@@ -37,12 +37,13 @@ public class ChannelDirectoryRegressionTest {
 
  @Test public void flatListIsGroupedInSpecOrderFromNativeModels(){
   List<ChannelDirectory.Entry> list=directory.refresh();
-  assertEquals(Arrays.asList("当前视频","推荐","同城","放映厅","关注","短剧","直播 · 推荐","直播 · 体育","发现 · 美食","发现 · 影视","搜索","我的","设置","退出"),titles(list));
-  assertEquals(Arrays.asList("","首页","首页","首页","关注 · 短剧","关注 · 短剧","直播","直播","发现","发现","tail","tail","tail","tail"),groups(list));
+  // 直播 and 发现 are one entry each: their categories are the tabs of the card page, not rows here.
+  assertEquals(Arrays.asList("当前视频","推荐","同城","放映厅","关注","短剧","直播","发现","搜索","我的","设置","退出"),titles(list));
+  assertEquals(Arrays.asList("","首页","首页","首页","关注 · 短剧","关注 · 短剧","直播 · 发现","直播 · 发现","tail","tail","tail","tail"),groups(list));
   assertEquals("home:free",list.get(5).key);assertEquals("The 免费看剧 tab is listed once, as 短剧",1,Collections.frequency(titles(list),"短剧"));
   assertFalse(titles(list).contains("免费看剧"));
-  assertEquals("live:12",list.get(7).key);assertEquals(ChannelDirectory.KIND_LIVE,list.get(7).kind);assertTrue(list.get(7).opensFirstItem());
-  assertEquals("discover:food",list.get(8).key);assertEquals(ChannelDirectory.KIND_EXIT,list.get(13).kind);
+  assertEquals(ChannelDirectory.KEY_LIVE,list.get(6).key);assertEquals(ChannelDirectory.KIND_LIVE,list.get(6).kind);assertTrue(list.get(6).opensFirstItem());
+  assertEquals(ChannelDirectory.KEY_DISCOVER,list.get(7).key);assertEquals(ChannelDirectory.KIND_EXIT,list.get(11).kind);
   assertFalse("A plain home feed plays at once",list.get(1).opensFirstItem());
  }
  @Test public void currentVideoRowExistsOnlyWhileAFeedIsVisible(){
@@ -62,7 +63,7 @@ public class ChannelDirectoryRegressionTest {
  @Test public void sectionsWithoutAnOriginalListenerAreNotListedAndUnloadedSectionsGetOneEntry(){
   app.disableSection(7);app.disableSection(5);app.j.R.remove(8);
   List<ChannelDirectory.Entry> list=directory.refresh();
-  assertFalse(groups(list).contains(ChannelDirectory.GROUP_DISCOVER));assertNull("搜索 needs the native section",directory.find(ChannelDirectory.KEY_SEARCH));
+  assertNull(directory.find(ChannelDirectory.KEY_DISCOVER));assertNull("搜索 needs the native section",directory.find(ChannelDirectory.KEY_SEARCH));
   assertEquals("直播",directory.find(ChannelDirectory.KEY_LIVE).title);
   assertEquals(Arrays.asList("我的","设置","退出"),titles(list).subList(list.size()-3,list.size()));
  }
@@ -71,7 +72,7 @@ public class ChannelDirectoryRegressionTest {
   assertEquals("home:recommend",directory.currentKey());assertEquals(1,directory.indexOfCurrent(list));
   app.tabBar.z("nearby");assertEquals("home:nearby",directory.currentKey());assertEquals(2,directory.indexOfCurrent(list));
   app.j.V=8;app.j.Q=app.j.R.get(8);((f.a.a.a.f.f1)((f.a.a.a.s.f)app.j.Q).K).n.current=1;
-  assertEquals("live:12",directory.currentKey());assertEquals(7,directory.indexOfCurrent(list));
+  assertEquals("live:12",directory.currentKey());assertEquals("the native category marks the one 直播 entry",6,directory.indexOfCurrent(list));
  }
  @Test public void feedContextAndFollowCurrentReadTheNativeCurrentPage(){
   assertTrue(directory.feedContext());assertFalse(directory.followCurrent());
@@ -92,7 +93,7 @@ public class ChannelDirectoryRegressionTest {
   assertEquals(before+1,app.tabBar.nativeZCalls);assertEquals("home:nearby",directory.currentKey());assertFalse(directory.pending());assertTrue(host.hints.isEmpty());
  }
  @Test public void liveCategoryFromAnotherSectionClicksTheOriginalSectionButtonFirst(){
-  directory.refresh();assertTrue(directory.select(directory.find("live:12")));
+  directory.refresh();assertTrue(directory.select(directory.find(ChannelDirectory.KEY_LIVE)));
   assertEquals(1,app.count("直播"));assertEquals(8,app.j.V);assertTrue(directory.pending());
   directory.cancelPending();assertFalse(directory.pending());
  }

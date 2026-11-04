@@ -74,7 +74,7 @@ public final class ChannelDirectory {
     public static final int KIND_VIDEO = 0, KIND_FEED = 1, KIND_THEATER = 2, KIND_FOLLOW_LIVE = 3,
             KIND_LIVE = 4, KIND_DISCOVER = 5, KIND_PAGE = 6, KIND_EXIT = 7;
     public static final String GROUP_TOP = "", GROUP_FEED = "首页", GROUP_FOLLOW = "关注 · 短剧",
-            GROUP_LIVE = "直播", GROUP_DISCOVER = "发现", GROUP_TAIL = "tail";
+            GROUP_LIVE = "直播 · 发现", GROUP_DISCOVER = GROUP_LIVE, GROUP_TAIL = "tail";
     public static final String KEY_VIDEO = "video", KEY_FOLLOW_LIVE = "follow-live", KEY_LIVE = "live",
             KEY_DISCOVER = "discover", KEY_SEARCH = "search", KEY_PROFILE = "profile",
             KEY_SETTINGS = "settings", KEY_EXIT = "exit";
@@ -129,6 +129,8 @@ public final class ChannelDirectory {
     private List<HomeTab> homeCache = Collections.emptyList();
     private List<Channel> discoverCache = Collections.emptyList(), liveCache = Collections.emptyList();
     private boolean discoverFeedMode;
+    /** Live/discover channel shown as 短剧 instead (never also a tab). */
+    private String dramaKey;
     private long followLiveSeenAt;
     private List<Entry> entries = Collections.emptyList();
     private String lastLog = "";
@@ -250,16 +252,11 @@ public final class ChannelDirectory {
         // 我关注的直播 lives in the home follow tab's skylight, independent of the live section.
         if (follow != null && followLiveSeenAt > 0 && SystemClock.uptimeMillis() - followLiveSeenAt <= FOLLOW_LIVE_TTL_MS)
             out.add(new Entry(KEY_FOLLOW_LIVE, "我关注的直播", GROUP_LIVE, null, KIND_FOLLOW_LIVE, follow.def, -1, true));
-        if (sectionClickable(menu, TYPE_LIVE)) {
-            int before = out.size();
-            for (Channel c : liveCache) if (c != dramaChannel) out.add(channelEntry(c, "直播 · " + c.title, GROUP_LIVE, KIND_LIVE));
-            if (out.size() == before) out.add(new Entry(KEY_LIVE, "直播", GROUP_LIVE, null, KIND_LIVE, null, -1, false));
-        }
-        if (sectionClickable(menu, TYPE_DISCOVER)) {
-            int before = out.size();
-            for (Channel c : discoverCache) if (c != dramaChannel) out.add(channelEntry(c, "发现 · " + c.title, GROUP_DISCOVER, KIND_DISCOVER));
-            if (out.size() == before) out.add(new Entry(KEY_DISCOVER, "发现", GROUP_DISCOVER, null, KIND_DISCOVER, null, -1, false));
-        }
+        // One entry per section; its categories are the tabs of the card page (as the native page's
+        // own tab strip), not rows of this list.
+        dramaKey = dramaChannel == null ? null : dramaChannel.key;
+        if (sectionClickable(menu, TYPE_LIVE)) out.add(new Entry(KEY_LIVE, "直播", GROUP_LIVE, null, KIND_LIVE, null, -1, false));
+        if (sectionClickable(menu, TYPE_DISCOVER)) out.add(new Entry(KEY_DISCOVER, "发现", GROUP_DISCOVER, null, KIND_DISCOVER, null, -1, false));
         if (sectionClickable(menu, 5)) out.add(new Entry(KEY_SEARCH, "搜索", GROUP_TAIL, "search", KIND_PAGE, null, -1, false));
         out.add(new Entry(KEY_PROFILE, "我的", GROUP_TAIL, "person", KIND_PAGE, null, -1, false));
         out.add(new Entry(KEY_SETTINGS, "设置", GROUP_TAIL, "settings", KIND_PAGE, null, -1, false));
@@ -539,17 +536,25 @@ public final class ChannelDirectory {
             if (page == null) return false;
             long id = liveCurrentId(page);
             if (id < 0 || (entry.liveId >= 0 && id != entry.liveId)) return false;
-            Object adapter = field(page, "t"), cache = adapter == null ? null : field(adapter, "b");
-            if (!(cache instanceof Map)) return false;
-            Object fragment = ((Map<?, ?>) cache).get(id);
-            Object recycler = fragment == null ? null : field(fragment, "t");
-            if (!(recycler instanceof View)) return false;
-            if (!((View) recycler).isAttachedToWindow()) return false;
+            View recycler = liveGrid(page, id);
+            if (recycler == null) return false;
+            if (KEY_LIVE.equals(entry.key)) {
+                // 直播: every native category is a tab of one card page, starting at the native current one.
+                try { readLive(menu); } catch (Throwable ignored) {}
+                ArrayList<String> labels = new ArrayList<>(); ArrayList<GridPage.NativeTab> tabs = new ArrayList<>(); int initial = 0;
+                for (Channel c : liveCache) {
+                    if (c.key.equals(dramaKey)) continue;
+                    long cid; try { cid = Long.parseLong(c.key.substring(5)); } catch (RuntimeException bad) { continue; }
+                    if (cid == id) initial = labels.size();
+                    labels.add(c.title); tabs.add(liveCategoryTab(cid, c.title));
+                }
+                if (!labels.isEmpty()) { host.open(GridPage.liveChannel(host, labels, tabs, initial)); return true; }
+            }
             // The native category grid is where users pick a room: show it as our card page
             // (rooms read from that grid, OK enters through its card), never jump into room #1.
             String title = entry.title.startsWith("直播 · ") || SHORT_DRAMA.equals(entry.title) ? entry.title : "直播 · " + entry.title;
             if (KEY_LIVE.equals(entry.key)) title = "直播";
-            host.open(GridPage.liveChannel(host, title, (View) recycler));
+            host.open(GridPage.liveChannel(host, title, recycler));
             return true;
         }
 
@@ -564,6 +569,18 @@ public final class ChannelDirectory {
             if (!isClass(fragment, DISCOVER_CHANNEL_PAGE)) return false;
             Object recycler = field(fragment, "I");
             if (!(recycler instanceof View) || !((View) recycler).isAttachedToWindow()) return false;
+            if (KEY_DISCOVER.equals(entry.key)) {
+                // 发现: every native discovery channel is a tab, starting at the native current one.
+                try { readDiscover(menu); } catch (Throwable ignored) {}
+                String current = discoverKey(((List<?>) field(adapter, "a")).get(index), index);
+                ArrayList<String> labels = new ArrayList<>(); ArrayList<GridPage.NativeTab> tabs = new ArrayList<>(); int initial = 0;
+                for (Channel c : discoverCache) {
+                    if (c.key.equals(dramaKey)) continue;
+                    if (c.key.equals(current)) initial = labels.size();
+                    labels.add(c.title); tabs.add(discoverChannelTab(c.key));
+                }
+                if (!labels.isEmpty()) { host.open(GridPage.discoverChannel(host, labels, tabs, initial)); return true; }
+            }
             // Same for 发现: the channel's card grid (its own list model), OK opens the card natively.
             String title = KEY_DISCOVER.equals(entry.key) ? "发现" : entry.title.startsWith("发现 · ") || SHORT_DRAMA.equals(entry.title) ? entry.title : "发现 · " + entry.title;
             host.open(GridPage.discoverChannel(host, title, fragment));
@@ -572,6 +589,66 @@ public final class ChannelDirectory {
     }
 
     private static final int WAIT = 0, DONE = 1, FAIL = 2;
+
+    /** The attached room grid of live category {@code id} when it is the native current one, else null. */
+    private static View liveGrid(Object page, long id) throws ReflectiveOperationException {
+        if (page == null || liveCurrentId(page) != id) return null;
+        Object adapter = field(page, "t"), cache = adapter == null ? null : field(adapter, "b");
+        if (!(cache instanceof Map)) return null;
+        Object fragment = ((Map<?, ?>) cache).get(id);
+        Object recycler = fragment == null ? null : field(fragment, "t");
+        return recycler instanceof View && ((View) recycler).isAttachedToWindow() ? (View) recycler : null;
+    }
+
+    /** Card-page tab for one live category: native Dux tab click, then that category's room grid. */
+    private GridPage.NativeTab liveCategoryTab(final long id, final String title) {
+        return new GridPage.NativeTab() {
+            @Override public boolean select() {
+                try {
+                    Object menu = menu(host.activity()); if (menu == null || sectionType(menu) != TYPE_LIVE) return false;
+                    Object page = livePage(field(menu, "Q")); if (page == null) return false;
+                    int index = liveIndexOf(page, id); if (index < 0) return false;
+                    return pagerIndex(field(page, "n")) == index || clickDuxTab(field(page, "p"), index);
+                } catch (Throwable unavailable) { return false; }
+            }
+            @Override public NativeLists.Source open(NativeLists.Callback callback) {
+                try {
+                    Object menu = menu(host.activity()); if (menu == null || sectionType(menu) != TYPE_LIVE) return null;
+                    View grid = liveGrid(livePage(field(menu, "Q")), id);
+                    return grid == null ? null : NativeLists.liveRooms(grid, title, callback);
+                } catch (Throwable unavailable) { return null; }
+            }
+        };
+    }
+
+    /** Card-page tab for one discovery channel: native Dux tab click, then that channel's card list. */
+    private GridPage.NativeTab discoverChannelTab(final String key) {
+        return new GridPage.NativeTab() {
+            @Override public boolean select() {
+                try {
+                    Object menu = menu(host.activity()); if (menu == null || sectionType(menu) != TYPE_DISCOVER) return false;
+                    Object page = discoverPage(field(menu, "Q")); if (page == null || isClass(page, DISCOVER_FEED)) return false;
+                    int index = discoverIndexOf(page, key); if (index < 0) return false;
+                    return discoverIndex(page) == index || clickDuxTab(viewIn(page, DISCOVER_TABS_ID), index);
+                } catch (Throwable unavailable) { return false; }
+            }
+            @Override public NativeLists.Source open(NativeLists.Callback callback) {
+                try {
+                    Object menu = menu(host.activity()); if (menu == null || sectionType(menu) != TYPE_DISCOVER) return null;
+                    Object page = discoverPage(field(menu, "Q")); if (page == null) return null;
+                    int index = discoverIndexOf(page, key);
+                    if (index < 0 || discoverIndex(page) != index) return null;
+                    Object adapter = field(page, "n"), pages = adapter == null ? null : field(adapter, "b");
+                    if (!(pages instanceof List) || index >= ((List<?>) pages).size()) return null;
+                    Object fragment = ((List<?>) pages).get(index);
+                    if (!isClass(fragment, DISCOVER_CHANNEL_PAGE)) return null;
+                    Object recycler = field(fragment, "I");
+                    if (!(recycler instanceof View) || !((View) recycler).isAttachedToWindow()) return null;
+                    return NativeLists.discover(fragment, callback);
+                } catch (Throwable unavailable) { return null; }
+            }
+        };
+    }
 
     private boolean sectionReady(Activity activity, Object menu, int section) throws ReflectiveOperationException {
         if (sectionType(menu) != section) return false;
