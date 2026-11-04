@@ -32,7 +32,11 @@ final class NativeExoSlot implements PlaybackHandoff.Player, TextureView.Surface
     final NativePlaybackSource source;
     final FrameLayout scene;
     final TextureView texture;
-    private final ImageView ambient;
+    private final ImageView ambient, poster;
+    private Bitmap posterBitmap;
+    private boolean ambientFromCover; // diagnostics: ambience came from the cover, not a frame
+    private long decorateAt;
+    private static boolean coverCaptureUnsupported;
     private final Context context;
     private final Listener listener;
     private final Handler ui=new Handler(Looper.getMainLooper());
@@ -50,6 +54,10 @@ final class NativeExoSlot implements PlaybackHandoff.Player, TextureView.Surface
         ambient=new ImageView(context);ambient.setScaleType(ImageView.ScaleType.CENTER_CROP);
         ambient.setColorFilter(0xff666666,PorterDuff.Mode.MULTIPLY);
         scene.addView(ambient,new FrameLayout.LayoutParams(-1,-1));
+        // The native cover, same geometry as the video (PlaybackLayout sizes both), under the
+        // texture: covers the gap until the first decoded frame lands exactly on top of it.
+        poster=new ImageView(context);poster.setScaleType(PlaybackLayout.isCrop(context)?ImageView.ScaleType.CENTER_CROP:ImageView.ScaleType.FIT_CENTER);
+        scene.addView(poster,new FrameLayout.LayoutParams(-1,-1));
         texture=new TextureView(context);texture.setOpaque(false);texture.setSurfaceTextureListener(this);
         scene.addView(texture,new FrameLayout.LayoutParams(-1,-1));
         // VISIBLE and attached behind current scene, not GONE/alpha-zero. Some devices may still
@@ -67,7 +75,7 @@ final class NativeExoSlot implements PlaybackHandoff.Player, TextureView.Surface
             source.requireCurrent();
             player.prepare(context,source,output,new NativeExoEngine.Events(){
                 public void size(int w,int h){if(!closed){videoWidth=w;videoHeight=h;fit();freezeIfReady();}}
-                public void frame(){if(!closed){trace("rendering_start");gate.decoded();freezeIfReady();}}
+                public void frame(){if(!closed){trace("rendering_start");gate.decoded();freezeIfReady();dropPosterLater();}}
                 public void prepared(){if(!closed){trace("prepared_not_frame");prepared=true;player.setVolume(0,0);if(ticket==null)player.start();freezeIfReady();}}
                 public void error(int code){trace("error_"+code);failure();}
                 public void ended(){if(!closed&&promoted)ui.post(()->{if(!closed)listener.completed(NativeExoSlot.this);});}
@@ -101,23 +109,62 @@ final class NativeExoSlot implements PlaybackHandoff.Player, TextureView.Surface
             ui.post(()->{if(!closed&&!promoted&&gate.frame()==frame){trace("held_frame_"+frame+"_positionMs_"+heldPosition);listener.ready(this,frame);}});
         } catch(RuntimeException error) { failure(); }
     }
-    /** Artwork is optional; retain the decoded video even if GPU readback/allocation fails. */
+    /** Fallback only (no native cover could be drawn): ambience from the first decoded frame.
+     * Artwork is optional; retain the decoded video even if GPU readback/allocation fails. */
     private void captureDecoration() {
         if(background!=null)return;
         try {
             Bitmap captured=texture.getBitmap(32,32);
-            if(captured!=null){
-                if(!captured.isMutable())captured=captured.copy(Bitmap.Config.ARGB_8888,true);
-                CoverBackdrop.blur(captured,2,2);
-                android.graphics.drawable.BitmapDrawable soft=new android.graphics.drawable.BitmapDrawable(context.getResources(),captured);
-                soft.setFilterBitmap(true);
-                ambient.setImageDrawable(soft);background=captured;
-                // The side ambience eases in instead of popping over the letterbox.
-                if(TvStyle.animationsEnabled()){ambient.setAlpha(0f);ambient.animate().alpha(1f).setDuration(320).start();}
-            }
+            if(captured!=null){if(!captured.isMutable())captured=captured.copy(Bitmap.Config.ARGB_8888,true);setAmbient(captured);}
         } catch(RuntimeException | OutOfMemoryError unavailable) {
             trace("decoration_unavailable");
         }
+    }
+    /** Blurred, stretched, darkened (colour filter) side ambience; set at once, never faded in. */
+    private void setAmbient(Bitmap tiny) {
+        CoverBackdrop.blur(tiny,2,2);
+        android.graphics.drawable.BitmapDrawable soft=new android.graphics.drawable.BitmapDrawable(context.getResources(),tiny);
+        soft.setFilterBitmap(true);
+        ambient.setImageDrawable(soft);background=tiny;
+    }
+    /**
+     * Precomputes the side ambience and, when this slot may be seen before its first decoded frame,
+     * the poster, both from the native cover the page already displays (no network, no decode).
+     * Called from the host's pre-draw pass, so they exist before the scene is ever shown and nothing
+     * pops in later. Returns whether a poster is ready. Failed attempts retry at most every 100ms.
+     */
+    boolean decorate(View cover,boolean posterNeeded) {
+        if(closed||coverCaptureUnsupported||!(cover instanceof ImageView))return posterBitmap!=null;
+        // An ambience already on screen (e.g. from a held first frame) is never swapped mid-slide.
+        boolean needAmbient=background==null,needPoster=posterNeeded&&posterBitmap==null&&!gate.ready();
+        if(!needAmbient&&!needPoster)return posterBitmap!=null;
+        long now=android.os.SystemClock.uptimeMillis();
+        if(now-decorateAt<100)return posterBitmap!=null;
+        decorateAt=now;
+        ImageView image=(ImageView)cover;
+        try {
+            // The tiny capture doubles as the "cover loaded" probe before any full-size allocation.
+            Bitmap tiny=CoverBackdrop.capture(image,32,18,Bitmap.Config.ARGB_8888);
+            if(tiny==null)return posterBitmap!=null;
+            if(needAmbient){setAmbient(tiny);ambientFromCover=true;trace("ambient_from_cover");}
+            if(needPoster){
+                int w=image.getWidth(),h=image.getHeight();
+                if(w>0&&h>0){
+                    float s=Math.min(1f,1920f/Math.max(w,h));
+                    Bitmap p=CoverBackdrop.capture(image,Math.max(1,Math.round(w*s)),Math.max(1,Math.round(h*s)),Bitmap.Config.RGB_565);
+                    if(p!=null){posterBitmap=p;poster.setImageBitmap(p);poster.setVisibility(View.VISIBLE);trace("poster_from_cover");}
+                }
+            }
+        } catch(Throwable softwareOnly) { coverCaptureUnsupported=true;trace("cover_capture_unsupported"); }
+        return posterBitmap!=null;
+    }
+    /** A decoded frame exists on the texture. */
+    boolean hasFrame() { return !closed&&gate.ready(); }
+    /** The texture shows real frames now; drop the poster once they are surely on screen. */
+    private boolean posterDropScheduled;
+    private void dropPosterLater() {
+        if(posterDropScheduled)return;posterDropScheduled=true;
+        ui.postDelayed(()->{if(!closed){poster.setImageDrawable(null);poster.setVisibility(View.GONE);posterBitmap=null;}},400);
     }
     @Override public boolean retainsFrame(long frame) {
         try {source.requireCurrent();return !closed&&!failed&&prepared&&pausedAtFrame&&gate.ready()&&gate.frame()==frame&&output!=null&&output.isValid()
@@ -154,7 +201,7 @@ final class NativeExoSlot implements PlaybackHandoff.Player, TextureView.Surface
     private void finalRelease() {
         try{if(player!=null){player.release();player=null;}}catch(RuntimeException failure){player=null;}
         if(output!=null){output.release();output=null;}
-        ambient.animate().cancel();ambient.setImageDrawable(null);
+        ambient.setImageDrawable(null);poster.setImageDrawable(null);posterBitmap=null;
         if(scene.getParent() instanceof FrameLayout)((FrameLayout)scene.getParent()).removeView(scene);
         // Let GC reclaim the tiny bitmap: RenderThread may still hold the previous display list.
         background=null;
@@ -167,6 +214,7 @@ final class NativeExoSlot implements PlaybackHandoff.Player, TextureView.Surface
     private boolean fittedCrop;
     /** Re-applies the user's "完整画面 / 铺满裁切" preference without touching the decoder. */
     void refit() { if(!closed&&PlaybackLayout.isCrop(context)!=fittedCrop)fit(); }
+    private void fitPoster() { poster.setScaleType(fittedCrop?ImageView.ScaleType.CENTER_CROP:ImageView.ScaleType.FIT_CENTER); }
     int videoWidth() { return videoWidth; }
     int videoHeight() { return videoHeight; }
     long duration() { try{return player==null||closed?0:player.getDuration();}catch(RuntimeException error){return 0;} }
@@ -179,5 +227,6 @@ final class NativeExoSlot implements PlaybackHandoff.Player, TextureView.Surface
         fittedCrop=PlaybackLayout.isCrop(context);
         float scale=fittedCrop?Math.max(w/(float)videoWidth,h/(float)videoHeight):Math.min(w/(float)videoWidth,h/(float)videoHeight);
         Matrix matrix=new Matrix();matrix.setScale(videoWidth*scale/w,videoHeight*scale/h,w/2f,h/2f);texture.setTransform(matrix);
+        fitPoster();
     }
 }

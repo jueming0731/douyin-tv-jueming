@@ -149,15 +149,23 @@ final class CoverBackdrop extends FrameLayout {
     }
 
     /** The cover as the ImageView currently draws it, centre-cropped to 16:9; null if blank. */
-    private static Bitmap draw(ImageView image) {
+    private static Bitmap draw(ImageView image) { return capture(image, SW, SH, Bitmap.Config.ARGB_8888); }
+
+    /**
+     * What {@code image} currently shows, drawn into a new outW×outH bitmap (centre crop when the
+     * aspect differs). Null when the view has no size/drawable or shows only a blank or flat
+     * placeholder (image not loaded yet). Throws if the drawable cannot be drawn in software
+     * (e.g. a hardware bitmap); callers treat that as "unsupported".
+     */
+    static Bitmap capture(ImageView image, int outW, int outH, Bitmap.Config config) {
         int w = image.getWidth() - image.getPaddingLeft() - image.getPaddingRight();
         int h = image.getHeight() - image.getPaddingTop() - image.getPaddingBottom();
         Drawable d = image.getDrawable();
-        if (w <= 0 || h <= 0 || d == null) return null;
-        Bitmap out = Bitmap.createBitmap(SW, SH, Bitmap.Config.ARGB_8888);
+        if (w <= 0 || h <= 0 || d == null || outW <= 0 || outH <= 0) return null;
+        Bitmap out = Bitmap.createBitmap(outW, outH, config);
         Canvas canvas = new Canvas(out);
-        float s = Math.max(SW / (float) w, SH / (float) h);
-        canvas.translate((SW - w * s) / 2f, (SH - h * s) / 2f);
+        float s = Math.max(outW / (float) w, outH / (float) h);
+        canvas.translate((outW - w * s) / 2f, (outH - h * s) / 2f);
         canvas.scale(s, s);
         Matrix m = image.getImageMatrix();
         if (m != null && !m.isIdentity()) canvas.concat(m);
@@ -165,10 +173,12 @@ final class CoverBackdrop extends FrameLayout {
         return loaded(out) ? out : null;
     }
 
-    /** Opaque and not a flat placeholder. */
+    /** Mostly opaque and not a flat placeholder (sampled on a 16×9 grid). */
     private static boolean loaded(Bitmap b) {
-        int minR = 255, minG = 255, minB = 255, maxR = 0, maxG = 0, maxB = 0, opaque = 0;
-        for (int y = 2; y < SH; y += 4) for (int x = 2; x < SW; x += 4) {
+        int bw = b.getWidth(), bh = b.getHeight(), sx = Math.max(1, bw / 16), sy = Math.max(1, bh / 9);
+        int minR = 255, minG = 255, minB = 255, maxR = 0, maxG = 0, maxB = 0, opaque = 0, samples = 0;
+        for (int y = sy / 2; y < bh; y += sy) for (int x = sx / 2; x < bw; x += sx) {
+            samples++;
             int p = b.getPixel(x, y);
             if (Color.alpha(p) < 200) continue;
             opaque++;
@@ -177,7 +187,7 @@ final class CoverBackdrop extends FrameLayout {
             minG = Math.min(minG, g); maxG = Math.max(maxG, g);
             minB = Math.min(minB, bl); maxB = Math.max(maxB, bl);
         }
-        return opaque >= 100 && (maxR - minR) + (maxG - minG) + (maxB - minB) > 24;
+        return opaque * 4 >= samples * 3 && (maxR - minR) + (maxG - minG) + (maxB - minB) > 24;
     }
 
     private static void blur(Bitmap b) { blur(b, RADIUS, PASSES); }

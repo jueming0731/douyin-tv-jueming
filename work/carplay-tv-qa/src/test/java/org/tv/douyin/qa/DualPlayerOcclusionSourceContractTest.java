@@ -23,5 +23,11 @@ public class DualPlayerOcclusionSourceContractTest {
   int frame=player.indexOf("private void layoutFrame()"),end=player.indexOf("private void clearBackground",frame);
   String body=player.substring(frame,end);
   assertTrue("presented pages veil texture, cover and the ambient blur cover",body.contains("field(holder, \"t\")")&&body.contains("\"mCoverView\"")&&body.contains("blurCover(page)"));
+  int decorate=body.indexOf("slot.decorate("),shows=body.indexOf("boolean shows");
+  assertTrue("ambience/poster are prepared from the native cover before the page is veiled",decorate>0&&decorate<shows);
+  assertTrue("a page sliding in shows our poster instead of the native cover",body.contains("(onScreen && poster)"));
+  String slot=read("../carplay-tv-hook/src/org/tv/douyin/patch/NativeExoSlot.java");
+  assertFalse("the side ambience is set at once, never faded in",slot.contains("ambient.animate()")||slot.contains("ambient.setAlpha(0"));
+  assertTrue("an ambience already shown is never swapped",slot.contains("needAmbient=background==null"));
  }
 }

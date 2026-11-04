@@ -730,7 +730,18 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
             if (slot != foreground && page == null && foreground != null && foreground.scene.getParent() == container
                     && container.indexOfChild(slot.scene) > container.indexOfChild(foreground.scene)) foreground.scene.bringToFront();
             if (slot.scene.getTranslationY() != y) slot.scene.setTranslationY(y);
-            boolean shows = slot == foreground || slot.holdingFrame();
+            // Side ambience (always) and poster (when this page may be seen before our first frame)
+            // are drawn from the native cover in advance, so the scene never shows a black gap and
+            // nothing fades or pops in when it becomes visible.
+            boolean onScreen = page != null && page.getParent() != null && Math.abs(y) < feed.getHeight();
+            boolean poster = false;
+            if (holder != null) try {
+                Object nativeCover = field(holder, "mCoverView");
+                poster = slot.decorate(nativeCover instanceof View ? (View) nativeCover : null, (slot == foreground || onScreen) && !slot.hasFrame());
+            } catch (Exception ignored) {}
+            // A page sliding in before its first frame shows our poster + ambience (identical to the
+            // native cover) rather than the native cover over its gradient, so the handoff is invisible.
+            boolean shows = slot == foreground || slot.holdingFrame() || (onScreen && poster);
             if (holder != null && shows) try {
                 Object texture = field(holder, "t"), cover = field(holder, "mCoverView");
                 if (texture instanceof View) wanted.add((View) texture);
