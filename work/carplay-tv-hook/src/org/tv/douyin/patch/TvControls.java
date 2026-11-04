@@ -688,6 +688,7 @@ public final class TvControls implements TvUi.Host {
         try {
             hud.setVisible(!covered);
             hud.setClean(VideoPanel.isClean(activity) || shrink || contentless);
+            hud.setPanelOpen(shrink);
             hud.setExpanded(shrink);
             hud.refresh(covered || !feed ? null : pager);
         } catch (Throwable error) { Log.w(TAG, "HUD refresh failed", error); }

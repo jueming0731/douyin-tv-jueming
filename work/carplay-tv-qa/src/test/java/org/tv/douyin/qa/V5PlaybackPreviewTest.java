@@ -23,7 +23,7 @@ import static org.junit.Assert.*;
  * real TvControls host at 1920×1080, with a duck-typed native item (author, counts, caption, music,
  * topics) and a painted stand-in frame. No player, no network: layout, type and translucency only,
  * never playback behaviour. Writes build/previews/v5-playback.png, v5-paused.png (the right column
- * lifted above the progress bar) and v5-video-panel.png. With the locally prepared native tree the
+ * lifted above the progress bar) and v5-video-panel.png (with the playing numbers in its footer). With the locally prepared native tree the
  * right column uses the native drawables, as on the device.
  */
 @RunWith(RobolectricTestRunner.class)
@@ -52,7 +52,13 @@ public class V5PlaybackPreviewTest {
   assertFalse("the native 更多 (share) is not part of the column",shows(decor,"更多"));
   save("v5-playback.png");
   pause(true);save("v5-paused.png");pause(false);
+  TvControlsRegressionTest.PlaybackProbe.stats=new QualityPolicy.LiveStats(1920,1080,4230000,29.97f,"H.265","补源 · 双播放器",3);
   press(KeyEvent.KEYCODE_MENU);
+  View footer=decor.findViewWithTag("panel-stats");assertNotNull("panel footer",footer);
+  assertEquals("the panel footer shows what is actually playing","1920×1080 · 4.2 Mbps · 29.97 fps",""+((TextView)footer).getText());assertTrue(footer.isShown());
+  assertTrue(shows(decor,"H.265 · 补源 · 双播放器 · 掉帧 3"));
+  assertEquals("unknown numbers read as dashes","— · — Mbps · — fps",new QualityPolicy.LiveStats(0,0,0,0,null,null,0).primary());
+  assertEquals("720×1280 · 980 kbps · 30 fps",new QualityPolicy.LiveStats(720,1280,980000,30f,"H.264",null,0).primary());
   save("v5-video-panel.png");
   press(KeyEvent.KEYCODE_BACK);
  }

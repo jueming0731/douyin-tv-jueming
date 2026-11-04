@@ -184,7 +184,7 @@ public final class FullscreenHud {
     private final Bar bar;
     private final Map<String, String> glyphs = new HashMap<>();
 
-    private boolean released, visible = true, clean, expandedForced, hasFeed, stripShown, descCollapsed, paused, spinning;
+    private boolean released, visible = true, clean, expandedForced, hasFeed, stripShown, descCollapsed, paused, spinning, panelOpen;
     private float railLift;
     private Info shown;
     private String lastKey, onlyPerson;
@@ -636,6 +636,15 @@ public final class FullscreenHud {
         applyVisibility();
     }
 
+    /** A right panel shrinks the video: the full-width progress bar would run under the sheet (and its
+     * playback numbers), so it stays hidden; the pause badge still shows. */
+    public void setPanelOpen(final boolean value) {
+        if (!main()) { ui.post(new Runnable() { @Override public void run() { setPanelOpen(value); } }); return; }
+        if (released || panelOpen == value) return;
+        panelOpen = value;
+        applyVisibility();
+    }
+
     /** Restore every native view this HUD changed, stop listeners/timers and detach the view. Idempotent. */
     public void release() {
         if (!main()) { ui.post(new Runnable() { @Override public void run() { release(); } }); return; }
@@ -961,8 +970,8 @@ public final class FullscreenHud {
         liftRail(progress);
         updateSpin(chrome);
         setVis(caption, chrome && !progress); // the bottom progress bar takes the caption's band
-        setVis(gradient, chrome || progress);
-        setVis(progressBox, progress);
+        setVis(gradient, chrome || progress && !panelOpen);
+        setVis(progressBox, progress && !panelOpen);
         boolean pausedBadge = progress && progressMode == PROGRESS_PAUSED;
         boolean only = visible && onlyPerson != null && !stripShown;
         setVis(pauseBadge, pausedBadge);

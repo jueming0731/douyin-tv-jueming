@@ -233,8 +233,9 @@ public class TvControlsRegressionTest {
  /** Records the playback commands keys produce; no decoder, no native player. */
  @Implements(QualityPolicy.class)
  public static class PlaybackProbe {
-  static int toggles;static boolean paused;static final ArrayList<Integer> seeks=new ArrayList<>();
-  static void reset(){toggles=0;paused=false;seeks.clear();}
+  static int toggles;static boolean paused;static final ArrayList<Integer> seeks=new ArrayList<>();static QualityPolicy.LiveStats stats;
+  static void reset(){toggles=0;paused=false;seeks.clear();stats=null;}
+  @Implementation protected static QualityPolicy.LiveStats liveStats(){return stats;}
   @Implementation protected static boolean togglePlayback(){toggles++;paused=!paused;return true;}
   @Implementation protected static boolean isPaused(){return paused;}
   @Implementation protected static boolean seekBy(int deltaMs){seeks.add(deltaMs);return true;}

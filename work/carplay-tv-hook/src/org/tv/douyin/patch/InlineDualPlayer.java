@@ -571,7 +571,33 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
             if (slot == null) return "双播放器 · " + (p == null || p.failure == null ? "准备中" : p.failure);
             return size + " · 源 " + fps + " · " + bits + " · 双播放器";
         }
+        @Override public QualityPolicy.LiveStats liveStats() {
+            InlineDualPlayer p = p(); NativeExoSlot slot = p == null ? null : p.foreground;
+            if (slot == null) return null;
+            NativeExoEngine.Stats s = slot.stats();
+            QualityPolicy.SelectionDiagnostics d = QualityPolicy.diagnosticsFor(slot.source.video);
+            QualityPolicy.SourceInfo info = d == null ? null : d.selected;
+            Object address = slot.source.address;
+            int width = slot.videoWidth() > 0 ? slot.videoWidth() : s != null ? s.width : 0;
+            int height = slot.videoHeight() > 0 ? slot.videoHeight() : s != null ? s.height : 0;
+            // Bitrate: the stream's own header when it has one, else the declared bitrate of the very
+            // address this slot plays (set on it at selection), else the selection record.
+            int bits = s != null && s.bitrate > 0 ? s.bitrate : 0;
+            if (bits <= 0) { Object declared = quietly(address, "getBitrate"); if (declared instanceof Number) bits = ((Number) declared).intValue(); }
+            if (bits <= 0 && info != null) bits = info.bitsPerSecond;
+            // Frame rate: frames really rendered per second while playing; otherwise the stream's rate.
+            float measured = slot.measuredFps();
+            float fps = p.playing && measured >= 1f ? Math.round(measured) : s != null && s.frameRate > 0 ? s.frameRate : info != null ? info.fps : 0;
+            Object hevc = quietly(address, "isH265");
+            String codec = QualityPolicy.codecName(s == null ? null : s.mime, Boolean.TRUE.equals(hevc) || info != null && info.hevc);
+            String origin = (QualityPolicy.isSupplementAddress(address) ? "补源" : "原生源") + " · 双播放器";
+            return new QualityPolicy.LiveStats(width, height, bits, fps, codec, origin, s == null ? 0 : s.dropped);
+        }
     };
+
+    private static Object quietly(Object target, String getter) {
+        try { return target == null ? null : NativePlaybackSource.call(target, getter); } catch (Exception unavailable) { return null; }
+    }
 
     // ---------------------------------------------------------------- activity lifecycle
 

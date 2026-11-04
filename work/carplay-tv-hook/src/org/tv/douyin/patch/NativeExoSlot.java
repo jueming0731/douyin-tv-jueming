@@ -227,6 +227,19 @@ final class NativeExoSlot implements PlaybackHandoff.Player, TextureView.Surface
     void refit() { if(!closed&&PlaybackLayout.isCrop(context)!=fittedCrop)fit(); }
     int videoWidth() { return videoWidth; }
     int videoHeight() { return videoHeight; }
+    private int fpsCount=-1;private long fpsAt;private float fpsMeasured=-1;
+    /** Player stats plus the frames actually rendered per second, measured over >= 1 s (main thread). */
+    NativeExoEngine.Stats stats(){
+        NativeExoEngine engine=player;if(closed||engine==null)return null;
+        NativeExoEngine.Stats s;try{s=engine.stats();}catch(RuntimeException unavailable){return null;}
+        if(s==null||s.rendered<0)return s;
+        long now=android.os.SystemClock.uptimeMillis();
+        if(fpsCount<0||s.rendered<fpsCount){fpsCount=s.rendered;fpsAt=now;}
+        else if(now-fpsAt>=1000){fpsMeasured=(s.rendered-fpsCount)*1000f/(now-fpsAt);fpsCount=s.rendered;fpsAt=now;}
+        return s;
+    }
+    /** Last measured render rate; -1 until a full second has been observed. */
+    float measuredFps(){return fpsMeasured;}
     long duration() { try{return player==null||closed?0:player.getDuration();}catch(RuntimeException error){return 0;} }
     boolean prepared() { return prepared&&!closed&&!failed; }
     /** A prewarmed slot holding its decoded first frame (paused, silent), ready to slide in. */

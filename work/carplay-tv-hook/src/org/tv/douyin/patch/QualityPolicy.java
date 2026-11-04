@@ -90,6 +90,48 @@ public final class QualityPolicy {
         boolean seekTo(int millis);
         boolean reloadQuality();
         String technicalInfo();
+        /** Numbers of what is on screen now; null when nothing plays. */
+        default LiveStats liveStats(){ return null; }
+    }
+
+    /**
+     * What is actually playing, for the panel footer: decoded size, bitrate, frame rate (rendered per
+     * second while playing, else the stream's own rate), codec, where the source came from and frames
+     * the decoder dropped. Unknown numbers are <= 0, unknown strings null.
+     */
+    public static final class LiveStats {
+        public final int width,height,bitsPerSecond,dropped;public final float frameRate;
+        public final String codec,origin;
+        public LiveStats(int width,int height,int bitsPerSecond,float frameRate,String codec,String origin,int dropped){
+            this.width=width;this.height=height;this.bitsPerSecond=bitsPerSecond;this.frameRate=frameRate;this.codec=codec;this.origin=origin;this.dropped=dropped;}
+        /** "1920×1080 · 4.2 Mbps · 30 fps", unknown parts as "—". */
+        public String primary(){
+            String size=width>0&&height>0?width+"×"+height:"—";
+            String bits=bitsPerSecond<=0?"— Mbps":bitsPerSecond>=1000000?String.format(Locale.ROOT,"%.1f Mbps",bitsPerSecond/1000000d):(bitsPerSecond/1000)+" kbps";
+            String fps=frameRate<=0?"— fps":Math.abs(frameRate-Math.round(frameRate))<0.01f?Math.round(frameRate)+" fps":String.format(Locale.ROOT,"%.2f fps",frameRate);
+            return size+" · "+bits+" · "+fps;
+        }
+        /** "H.265 · 补源 · 掉帧 3": codec, source origin, dropped frames when any. */
+        public String secondary(){
+            StringBuilder b=new StringBuilder();
+            if(codec!=null)b.append(codec);
+            if(origin!=null){if(b.length()>0)b.append(" · ");b.append(origin);}
+            if(dropped>0){if(b.length()>0)b.append(" · ");b.append("掉帧 ").append(dropped);}
+            return b.toString();
+        }
+    }
+    static String codecName(String mime,boolean hevcHint){
+        if(mime==null)return hevcHint?"H.265":null;
+        switch(mime){case "video/hevc":return "H.265";case "video/avc":return "H.264";case "video/x-vnd.on2.vp9":return "VP9";case "video/av01":return "AV1";default:return mime.startsWith("video/")?mime.substring(6).toUpperCase(Locale.ROOT):mime;}
+    }
+    /** Live numbers of the current playback (dual player or the original player). Main thread. */
+    public static LiveStats liveStats(){
+        PlaybackDelegate inline=owner();if(inline!=null)return inline.liveStats();
+        Object video=playingVideo.get();if(video==null)return null;
+        SelectionDiagnostics d=diagnosticsFor(video);SourceInfo source=d==null?null:d.selected;
+        boolean supplement;synchronized(videoDiagnostics){WeakReference<Object> owner=selectedModels.get(video);Object model=owner==null?null:owner.get();supplement=model!=null&&model!=video;}
+        return new LiveStats(decodedWidth,decodedHeight,source==null?0:source.bitsPerSecond,source==null?0:source.fps,
+                source==null?null:source.hevc?"H.265":"H.264",(source==null?"原生源":supplement?"补源":"原生源")+" · 原生播放器",0);
     }
     static volatile PlaybackDelegate delegate;
     private static PlaybackDelegate owner(){PlaybackDelegate d=delegate;try{return d!=null&&d.owns()?d:null;}catch(RuntimeException ignored){return null;}}

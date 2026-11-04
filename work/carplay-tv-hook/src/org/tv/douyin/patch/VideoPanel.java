@@ -101,7 +101,10 @@ public final class VideoPanel implements TvUi.Layer {
     private Listener listener;
     private final FrameLayout root, sheet;
     private final ScrollView scroll;
-    private final LinearLayout content;
+    private final LinearLayout content, stats;
+    private final TextView statsMain, statsMore;
+    /** Height kept free at the bottom of the sheet for the playback numbers. */
+    private static final int STATS_BAND = 112;
     private final CommentSession comments;
     private final ArrayList<Slot> slots = new ArrayList<>();
     private final Map<String, Pending> pendings = new HashMap<>();
@@ -136,7 +139,26 @@ public final class VideoPanel implements TvUi.Layer {
         scroll.setClipToPadding(false);
         scroll.setClipChildren(false);
         scroll.setPadding(px(40), px(44), px(40), px(44));
-        sheet.addView(scroll, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        FrameLayout.LayoutParams scrollParams = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        scrollParams.bottomMargin = px(STATS_BAND); // the playback numbers own the bottom of the sheet
+        sheet.addView(scroll, scrollParams);
+        // ---- footer: what is actually playing (decoded size · bitrate · frame rate, then codec · source)
+        stats = TvStyle.column(c);
+        stats.setPadding(px(40), px(16), px(40), px(28));
+        View rule = new View(c); rule.setBackgroundColor(0x1fffffff);
+        stats.addView(rule, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, px(1))));
+        statsMain = TvStyle.text(c, "", 22, 0xd9ffffff, false);
+        statsMain.setSingleLine(true); statsMain.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        statsMain.setTag("panel-stats");
+        LinearLayout.LayoutParams mainParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mainParams.topMargin = px(14);
+        stats.addView(statsMain, mainParams);
+        statsMore = TvStyle.text(c, "", 18, TvStyle.MUTED, false);
+        statsMore.setSingleLine(true); statsMore.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams moreParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        moreParams.topMargin = px(4);
+        stats.addView(statsMore, moreParams);
+        sheet.addView(stats, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
         content = TvStyle.column(c);
         scroll.addView(content, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         comments = new CommentSession(activity, host.ui(), event -> { if (open) key(event); return true; });
@@ -192,7 +214,19 @@ public final class VideoPanel implements TvUi.Layer {
             String from = TOPICS.equals(first) ? "topic" : first;
             if (has(main, from)) enterSub(first, from);
         }
+        updateStats();
         TvStyle.enter(sheet, px(48));
+    }
+
+    /** Footer numbers of the playing video; "正在获取播放参数" until the decoder has reported. */
+    private void updateStats() {
+        QualityPolicy.LiveStats live = null;
+        try { live = QualityPolicy.liveStats(); } catch (Throwable unavailable) { live = null; }
+        String main = live == null ? "正在获取播放参数" : live.primary(), more = live == null ? "" : live.secondary();
+        if (!main.contentEquals(statsMain.getText())) statsMain.setText(main);
+        if (!more.contentEquals(statsMore.getText())) statsMore.setText(more);
+        int shown = more.isEmpty() ? View.GONE : View.VISIBLE;
+        if (statsMore.getVisibility() != shown) statsMore.setVisibility(shown);
     }
 
     @Override public void onClose() {
@@ -205,6 +239,7 @@ public final class VideoPanel implements TvUi.Layer {
     @Override public void tick() {
         if (!open) return;
         updateTint();
+        updateStats();
         VideoActions.Snapshot now = VideoActions.snapshot(pager());
         if (now.available) {
             missingSince = 0;

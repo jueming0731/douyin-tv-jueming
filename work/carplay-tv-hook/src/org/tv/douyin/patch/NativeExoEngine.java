@@ -85,4 +85,27 @@ final class NativeExoEngine {
     long getCurrentPosition(){return ((Number)call("getCurrentPosition",new Class<?>[0])).longValue();}
     long getDuration(){return Math.max(0,((Number)call("getDuration",new Class<?>[0])).longValue());}
     void seekTo(long position){call("seekTo",new Class<?>[]{long.class},position);}
+
+    /** What the decoder really receives: the playing video Format and its render counters. */
+    static final class Stats {int width,height,bitrate,rendered=-1,dropped=-1;float frameRate=-1;String mime;}
+    private static volatile Method formatGetter,countersGetter;
+    /** Main (player) thread; null when no player. Missing members leave their value unknown. */
+    Stats stats(){
+        Object p=player;if(p==null||closed)return null;
+        Stats s=new Stats();
+        try{
+            Method m=formatGetter;if(m==null)formatGetter=m=Class.forName(EXO+"SimpleExoPlayer").getMethod("getVideoFormat");
+            Object f=m.invoke(p);
+            if(f!=null){Class<?> t=f.getClass();
+                s.width=t.getField("width").getInt(f);s.height=t.getField("height").getInt(f);s.frameRate=t.getField("frameRate").getFloat(f);
+                int average=t.getField("averageBitrate").getInt(f),any=t.getField("bitrate").getInt(f);s.bitrate=average>0?average:any;
+                Object mime=t.getField("sampleMimeType").get(f);s.mime=mime instanceof String?(String)mime:null;}
+        }catch(Exception unavailable){/* keep unknown */}
+        try{
+            Method m=countersGetter;if(m==null)countersGetter=m=Class.forName(EXO+"SimpleExoPlayer").getMethod("getVideoDecoderCounters");
+            Object c=m.invoke(p);
+            if(c!=null){Class<?> t=c.getClass();s.rendered=t.getField("renderedOutputBufferCount").getInt(c);s.dropped=t.getField("droppedBufferCount").getInt(c);}
+        }catch(Exception unavailable){/* keep unknown */}
+        return s;
+    }
 }
