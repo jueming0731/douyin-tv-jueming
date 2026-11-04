@@ -786,7 +786,11 @@ public final class TvControls implements TvUi.Host {
     @Override public View feedPager() {
         if (!feedKind() || closed) return null;
         long now = SystemClock.uptimeMillis();
-        if (pagerAt != 0 && now - pagerAt < PAGER_CACHE_MS && (pagerCache == null || pagerCache.isAttachedToWindow())) return pagerCache;
+        // Only a found pager is reused, and only while it is still the feed (its adapter can be
+        // swapped for a live/grid one at any time); "no pager" is never cached.
+        View cached = pagerCache;
+        if (cached != null && now - pagerAt < PAGER_CACHE_MS && cached.isAttachedToWindow()
+                && cached.getVisibility() == View.VISIBLE && isFeedPager(cached)) return cached;
         View[] best = new View[1]; long[] area = {0};
         try { findPager(root(), best, area, new Rect()); } catch (Throwable ignored) {}
         pagerCache = best[0]; pagerAt = now;
