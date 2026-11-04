@@ -400,7 +400,8 @@ public final class MediaSourceResolverTest {
   com.google.android.exoplayer2.upstream.DataSpec copied=factory.resolver.resolveDataSpec(spec);
   eq(copied.httpRequestHeaders,headers,"native request headers preserved, not stripped/exported");eq(copied.customData,context,"native request context preserved");eq(copied.position,1024L,"range start preserved");eq(copied.length,2048L,"range length preserved");eq(copied.flags,4,"native flags preserved");
   try{factory.resolver.resolveDataSpec(new com.google.android.exoplayer2.upstream.DataSpec.Builder().setUri("https://other.example/changed").build());throw new AssertionError("changed source accepted");}catch(IOException expected){checks++;}
-  second.privateStatus=1;eq(MediaSourceResolver.nativePlaybackWindow(pager).size(),1,"restricted next row is not decoded");second.privateStatus=0;
+  second.privateStatus=1;eq(MediaSourceResolver.nativePlaybackWindow(pager).size(),2,"own private / friends-only works play through the account's native transport like the original player");second.privateStatus=0;
+  second.deleted=true;eq(MediaSourceResolver.nativePlaybackWindow(pager).size(),1,"a deleted next row is not decoded");second.deleted=false;
   first.deleted=true;eq(MediaSourceResolver.nativePlaybackWindow(pager).size(),0,"deleted foreground retains native permission path");first.deleted=false;
   pager.adapter=null;eq(MediaSourceResolver.nativePlaybackWindow(pager).size(),0,"null adapter safe");pager.adapter=adapter;
   adapter.a.set(0,new Aweme("2101",null));o.b=(Aweme)adapter.a.get(0);eq(MediaSourceResolver.nativePlaybackWindow(pager).size(),0,"null Video safe");adapter.a.set(0,first);o.b=first;

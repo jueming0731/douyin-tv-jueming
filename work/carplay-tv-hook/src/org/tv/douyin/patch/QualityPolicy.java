@@ -578,7 +578,7 @@ public final class QualityPolicy {
     public static boolean isPaused(){PlaybackDelegate inline=owner();if(inline!=null)return inline.paused();if(MediaSourceResolver.hasPendingPlay())return MediaSourceResolver.pendingPaused();try{Class<?> c=Class.forName(MANAGER);return Boolean.TRUE.equals(c.getMethod("j").invoke(c.getField("p").get(null)));}catch(Throwable ignored){return false;}}
     public static boolean togglePlayback(){PlaybackDelegate inline=owner();if(inline!=null)return inline.toggle();if(MediaSourceResolver.togglePendingPlayback())return true;try{Class<?> c=Class.forName(MANAGER);Object aweme=c.getField("b").get(null);if(aweme==null)return false;Object manager=c.getField("p").get(null);pendingPauseAid=null;c.getMethod("c",aweme.getClass(),int.class).invoke(manager,aweme,position());return true;}catch(Throwable error){log("play toggle unavailable",error);return false;}}
     /** Call on the UI thread after setQuality. Native Playing/Paused must Stop before accepting Play. */
-    private static void clearAutomaticSelection(Object aweme)throws Exception{
+    static void clearAutomaticSelection(Object aweme)throws Exception{
         Object video=call(aweme,"getVideo");if(video==null)return;
         Object atomic=call(video,"getBitrateSelectResultAtomicReference");if(atomic instanceof AtomicReference)((AtomicReference<?>)atomic).set(null);
         synchronized(videoDiagnostics){SelectionDiagnostics old=videoDiagnostics.get(video);if(old!=null)videoDiagnostics.put(video,new SelectionDiagnostics(AUTO,old.returnedCount,old.supportedCount,old.rejectedCodec,old.rejectedAddress,old.rejectedCapability,old.maxReturnedAvc,old.maxReturnedHevc,old.maxSupportedAvc,old.maxSupportedHevc,null,old.actual,"original_auto",old.session));}

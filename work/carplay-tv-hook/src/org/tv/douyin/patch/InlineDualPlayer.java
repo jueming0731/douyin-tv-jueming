@@ -287,6 +287,7 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
             // The original code re-issues play for the row on screen (resume, focus, retries with a
             // backup CDN URL…): keep the running stream. Only a changed quality setting rebuilds it.
             if (owner.source.quality != source.quality && !owner.source.url.equals(source.url)) { bootAfterNative(source, position, play); return; }
+            if (owner.source.aweme != source.aweme) owner.source.aweme = source.aweme; // same row, new native object
             playing = play; if (coordinator != null) coordinator.setPlaying(playing);
             return;
         }
@@ -331,7 +332,12 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
 
     @Override public void ready(NativeExoSlot slot, long frame) {
         if (closed || !slots.contains(slot) || slot.released()) return;
-        try { slot.source.requireCurrent(); } catch (Exception stale) { failed(slot); return; }
+        try { slot.source.requireCurrent(); }
+        catch (Exception stale) {
+            if (slot == boot || coordinator == null || slot.ticket == null) { failed(slot); return; }
+            coordinator.unavailable(slot.ticket, Failure.UNSUPPORTED); // stale prewarm: drop it, keep prewarming
+            return;
+        }
         if (slot == boot) {
             boot = null; foreground = slot; slot.source.startPositionMs = 0; serial = false;
             clearFailure(); lastReason = "";
@@ -387,6 +393,7 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
     /** Predict the next already-loaded native row only; no paging or list-wide preparation. */
     private void prewarmNext() {
         View feed = pager.get(); if (feed == null || foreground == null) return;
+        scope = MediaSourceResolver.currentReadinessScope(); // a moved scope must not stop prewarming
         prune(); if (slots.size() >= 2) return; // an old decoder is still stopping; never run three
         try {
             List<?> rows = rows(feed); int index = currentItem(feed);
@@ -414,7 +421,9 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         if (closed || serial || current.revision != epoch || next.revision != epoch) return false;
         NativePlaybackSource a = known.get(current.id), b = known.get(next.id);
         if (a == null || b == null) return false;
-        try { a.requireCurrent(); b.requireCurrent(); } catch (Exception stale) { return false; }
+        // The playing foreground only has to stay playable (it survives scope moves); the target
+        // must belong to the current scope.
+        try { a.requireStreamable(); b.requireCurrent(); } catch (Exception stale) { return false; }
         return dual(a, b);
     }
 
@@ -487,6 +496,7 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
     private void recordForeground() {
         if (coordinator != null && foregroundTicket != recordedTicket && coordinator.ownsForeground(foregroundTicket)) {
             recordedTicket = foregroundTicket; WatchHistory.record(foreground.source.aweme);
+            try { MediaSourceResolver.noteForeground(foreground.source.aweme); } catch (Throwable ignored) {}
         }
     }
 
@@ -519,7 +529,13 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         @Override public boolean reloadQuality() {
             InlineDualPlayer p = p(); if (p == null) return false;
             NativeExoSlot owner = p.foreground != null ? p.foreground : p.boot;
-            Object aweme = owner.source.aweme; long position = p.foreground != null ? p.foreground.position() : owner.source.startPositionMs;
+            if (owner == null) { p.retryFailed(); return true; } // failure pill shown: retry at the new quality
+            Object aweme = owner.source.aweme;
+            if (QualityPolicy.getQuality(null) == QualityPolicy.AUTO) {
+                // Back to 自动: forget forced Bitrate selections, or native keeps returning them.
+                try { QualityPolicy.clearAutomaticSelection(aweme); } catch (Exception ignored) {}
+                for (NativePlaybackSource s : p.known.values()) { try { QualityPolicy.clearAutomaticSelection(s.aweme); } catch (Exception ignored) {} }
+            } long position = p.foreground != null ? p.foreground.position() : owner.source.startPositionMs;
             try {
                 MediaSourceResolver.invalidateWindow();
                 NativePlaybackSource source = MediaSourceResolver.nativePlayerSource(aweme, MediaSourceResolver.currentReadinessScope());
@@ -599,6 +615,10 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         String id; try { id = (String) NativePlaybackSource.call(aweme, "getAid"); } catch (Exception e) { id = ""; }
         long now = SystemClock.uptimeMillis();
         Long last = retries.get(id);
+        // CDN failover: the URL that failed is remembered for this Video/quality, so re-resolving
+        // promotes the next server-issued host instead of retrying the same one.
+        NativeExoSlot failing = foreground != null && foreground.source.aweme == aweme ? foreground : boot != null && boot.source.aweme == aweme ? boot : null;
+        if (failing != null) { try { QualityPolicy.rememberFailedUrls(failing.source.video, failing.source.quality, java.util.Collections.singleton(failing.source.url)); } catch (Throwable ignored) {} }
         releaseSlots();
         if (last != null && now - last < RETRY_WINDOW_MS) { showFailure(aweme, reason); return; }
         retries.put(id, now);

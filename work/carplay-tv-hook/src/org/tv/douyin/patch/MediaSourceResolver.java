@@ -256,11 +256,26 @@ public final class MediaSourceResolver {
         return Math.min(value.selected.width,value.selected.height)==target;
     }
 
-    static boolean restrictedForPlayer(Object aweme){return aweme==null||restricted(aweme);}
+    /** The ACCOUNT's own native playback (cookies, native transport) may play private and
+     * friends-only works like the original player does; only removed items stop it. The privacy
+     * restriction ({@link #restricted}) still keeps anonymous supplements away from private items. */
+    static boolean restrictedForPlayer(Object aweme){return aweme==null||removed(aweme);}
+    private static boolean removed(Object aweme){
+        try{Object type=invoke(aweme,"getAwemeType");if(type instanceof Number&&((Number)type).intValue()<0)return true;}catch(Exception ignored){}
+        try{Object status=invoke(aweme,"getStatus");return status!=null&&Boolean.TRUE.equals(invoke(status,"isDelete"));}catch(Exception ignored){return false;}
+    }
+    /** The dual player shows {@code aweme}: the same "playing now" record native playback keeps, so
+     * feed page loads keep the current row's lookups instead of retargeting (no requests here). */
+    static void noteForeground(Object aweme){
+        Original source=original(aweme);if(source==null)return;Object video=source.video.get();if(video==null)return;
+        synchronized(LOCK){if(currentVideo.get()!=video||!source.id.equals(currentId)){generation++;currentVideo=new WeakReference<>(video);currentId=source.id;}originals.put(video,source.id);originalAwemes.put(video,new WeakReference<>(aweme));}
+    }
     static NativePlaybackSource nativePlayerSource(Object aweme,long scope)throws Exception{
         if(Looper.myLooper()!=Looper.getMainLooper()||restrictedForPlayer(aweme)||!isReadinessScope(scope))return null;
         Object video=invoke(aweme,"getVideo");if(video==null)return null;Object address=QualityPolicy.selectAddress(video);
-        if(address==null&&QualityPolicy.getQuality(null)==QualityPolicy.AUTO)address=invoke(video,"getProperPlayAddr");
+        // No selection at the chosen quality (capability filter, play_addr-only item, selection
+        // error): the shipped choice, exactly what the original player would play.
+        if(address==null)address=invoke(video,"getProperPlayAddr");
         return address==null?null:new NativePlaybackSource(aweme,video,address,scope);
     }
     static List<NativePlaybackSource> beginNativePlayerWindow(Object pager){

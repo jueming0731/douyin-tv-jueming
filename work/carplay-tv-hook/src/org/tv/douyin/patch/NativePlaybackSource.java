@@ -7,7 +7,9 @@ import java.util.List;
 
 /** In-process native model and cache transport. Never exports cookies or builds a new HTTP client. */
 final class NativePlaybackSource {
-    final Object aweme,video,address;
+    /** Rebound when the original code replaces the row's Aweme object under the same aid. */
+    volatile Object aweme;
+    final Object video,address;
     final String id,url,key;
     final long scope,expires;
     final int width,height,fps;
@@ -42,9 +44,11 @@ final class NativePlaybackSource {
     void requireStreamable()throws IOException{
         if(MediaSourceResolver.restrictedForPlayer(aweme))throw new IOException("native source restricted");
     }
+    /** Same readiness scope and still playable. No local-clock expiry: TV clocks are often wrong
+     * (and the native Video's expiry is not the selected address's); a really expired URL is
+     * rejected by the CDN, which fails over / retries like any other load error. */
     void requireCurrent()throws IOException{
-        if(!MediaSourceResolver.isReadinessScope(scope)||MediaSourceResolver.restrictedForPlayer(aweme)||
-            MediaSourceResolver.sourceExpired(address)||MediaSourceResolver.sourceExpired(video)||expires>0&&expires<=System.currentTimeMillis()/1000L)throw new IOException("native source no longer current");
+        if(!MediaSourceResolver.isReadinessScope(scope)||MediaSourceResolver.restrictedForPlayer(aweme))throw new IOException("native source no longer current");
     }
     /** Same factory and request-scoping route as NativePreload; native defaults remain native. */
     Object mediaSource()throws Exception {

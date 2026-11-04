@@ -45,7 +45,8 @@ public final class WatchHistory {
                 if(!validId(aid)||time<=0||!seen.add(aid))continue;
                 records.add(new Entry(aid,text(item.optString("title",""),600),text(item.optString("author",""),120),cover(item.optString("cover","")),time));
             }
-            Collections.sort(records,(a,b)->Long.compare(b.watchedAt,a.watchedAt));
+            // Persisted most-recent-first; never re-sort by wall clock (a TV clock correction would
+            // otherwise push the newest entries to the bottom and evict them first).
             while(records.size()>LIMIT)records.remove(records.size()-1);
         }catch(Exception invalid){records.clear();}
     }
