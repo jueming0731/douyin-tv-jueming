@@ -281,7 +281,7 @@ public final class NativeLists {
         String title = text(optional(room, "getTitle")).replaceAll("[\\p{Cntrl}\\s]+", " ").trim();
         long viewers = number(optional(room, "getUserCount"));
         String badge = viewers > 0 ? TvStyle.count(viewers) + " 人在看" : "直播中";
-        return new Card(room, "", title.isEmpty() ? item.title : item.title + " · " + title, item.title, cover, -1, 0, item.roomId, badge);
+        return new Card(room, "", title.isEmpty() ? item.title : title, item.title, cover, -1, 0, item.roomId, badge);
     }
 
     /** First url of a live ImageModel (getUrls / mUrls), "" when none. */

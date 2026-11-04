@@ -318,7 +318,12 @@ public final class GridPage implements TvUi.Layer {
         int content = px(1920 - 2 * TvStyle.SAFE_X);
         cardW = Math.max(1, (content - (COLUMNS - 1) * gap) / COLUMNS);
         imageH = Math.round(cardW * 4f / 3f);
-        titleH = px(24 * 2 + 10);
+        // Two full lines of card text (font metrics, not the nominal size) plus their spacing, so the
+        // second line is never clipped by the next row.
+        android.graphics.Paint metrics = new android.graphics.Paint();
+        metrics.setTextSize(px(TvStyle.TEXT_BODY));
+        android.graphics.Paint.FontMetricsInt fm = metrics.getFontMetricsInt();
+        titleH = 2 * (fm.bottom - fm.top) + px(7) + px(6);
         rowH = imageH + px(10) + titleH;
         listPadTop = px(26);
         avatarSize = px(96);
@@ -846,7 +851,7 @@ public final class GridPage implements TvUi.Layer {
         FrameLayout image;
         View cover;
         String coverUrl = "";
-        TextView badge, title;
+        TextView badge, title, sub;
         boolean focused;
     }
 
@@ -901,13 +906,23 @@ public final class GridPage implements TvUi.Layer {
             badgeLp.leftMargin = px(12); badgeLp.bottomMargin = px(10);
             h.image.addView(h.badge, badgeLp);
             h.card.addView(h.image, new LinearLayout.LayoutParams(cardW, imageH));
+            LinearLayout words = TvStyle.column(c);
             h.title = TvStyle.keep(TvStyle.text(c, "", TvStyle.TEXT_BODY, TITLE_IDLE, false));
             h.title.setMaxLines(2);
             h.title.setEllipsize(TextUtils.TruncateAt.END);
             h.title.setLineSpacing(px(7), 1f);
+            words.addView(h.title, new LinearLayout.LayoutParams(cardW, ViewGroup.LayoutParams.WRAP_CONTENT));
+            // Live rooms: the anchor's name on the first line, the room's own title on its own line below.
+            h.sub = TvStyle.keep(TvStyle.text(c, "", TvStyle.TEXT_BODY - 2, TvStyle.MUTED, false));
+            h.sub.setSingleLine(true);
+            h.sub.setEllipsize(TextUtils.TruncateAt.END);
+            h.sub.setVisibility(View.GONE);
+            LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(cardW, ViewGroup.LayoutParams.WRAP_CONTENT);
+            subLp.topMargin = px(6);
+            words.addView(h.sub, subLp);
             LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(cardW, titleH);
             titleLp.topMargin = px(10);
-            h.card.addView(h.title, titleLp);
+            h.card.addView(words, titleLp);
             LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(cardW, rowH);
             if (col > 0) cardLp.leftMargin = gap;
             row.addView(h.card, cardLp);
@@ -921,11 +936,15 @@ public final class GridPage implements TvUi.Layer {
     private void bindCard(CardHolder h, Object item) {
         if (item == null) { h.card.setVisibility(View.INVISIBLE); return; }
         h.card.setVisibility(View.VISIBLE);
-        String cover, text, badge;
+        String cover, text, badge, sub = "";
         if (item instanceof NativeLists.Card) {
             NativeLists.Card card = (NativeLists.Card) item;
             cover = card.cover;
             text = !card.title.isEmpty() ? card.title : card.author.isEmpty() ? "" : "@" + card.author;
+            if (card.roomId > 0 && !card.author.isEmpty()) {
+                text = card.author;
+                sub = card.title.equals(card.author) ? "" : card.title;
+            }
             badge = !card.badge.isEmpty() ? card.badge : card.likes >= 0 ? "♥ " + TvStyle.count(card.likes) : "";
         } else if (item instanceof WatchHistory.Entry) {
             WatchHistory.Entry e = (WatchHistory.Entry) item;
@@ -934,6 +953,10 @@ public final class GridPage implements TvUi.Layer {
             badge = new SimpleDateFormat("MM-dd HH:mm", Locale.ROOT).format(new Date(e.watchedAt));
         } else { h.card.setVisibility(View.INVISIBLE); return; }
         h.title.setText(text);
+        boolean twoParts = !sub.isEmpty();
+        h.title.setMaxLines(twoParts ? 1 : 2);
+        h.sub.setText(sub);
+        h.sub.setVisibility(twoParts ? View.VISIBLE : View.GONE);
         h.badge.setText(badge);
         h.badge.setVisibility(badge.isEmpty() ? View.GONE : View.VISIBLE);
         h.coverUrl = cover == null ? "" : cover;
