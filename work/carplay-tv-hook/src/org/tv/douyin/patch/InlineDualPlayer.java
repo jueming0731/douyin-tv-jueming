@@ -91,11 +91,22 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         Resume(Object aweme, long position, boolean playing) { this.aweme = new WeakReference<>(aweme); this.position = position; this.playing = playing; }
     }
 
+    /** GAIN: audible again. Transient loss: silent until GAIN returns. Permanent loss (another app,
+     * or the original player of this app, e.g. 短剧/直播): silent now, and the focus is no longer held,
+     * so the next explicit play (new row, OK) asks for it again instead of staying mute for good. */
     private final AudioManager.OnAudioFocusChangeListener focus = change -> ui.post(() -> {
         if (closed) return;
-        focusAllowed = change == AudioManager.AUDIOFOCUS_GAIN; focusHeld = focusAllowed;
+        if (change == AudioManager.AUDIOFOCUS_GAIN) { focusAllowed = true; focusHeld = true; }
+        else if (change == AudioManager.AUDIOFOCUS_LOSS) { focusAllowed = false; focusHeld = false; }
+        else focusAllowed = false;
         if (coordinator != null) coordinator.setAudioAllowed(focusAllowed);
     });
+    /** An explicit play: a lost focus is asked for again (grantAudio requests it). */
+    private void rearmFocus() {
+        if (focusHeld || focusAllowed) return;
+        focusAllowed = true;
+        if (coordinator != null) coordinator.setAudioAllowed(true);
+    }
 
     private InlineDualPlayer(Activity activity) {
         this.activity = activity;
@@ -232,6 +243,7 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
             type.getField("d").set(null, attach); type.getField("e").setFloat(null, speed);
         } catch (ReflectiveOperationException unavailable) { problem = problem == null ? "原播放管理器不兼容" : problem; }
         boolean play = !QualityPolicy.consumePendingPause(aweme);
+        if (play) rearmFocus();
         long start = Math.max(0, position);
         Resume token = resume;
         if (token != null && token.aweme.get() == aweme) { start = Math.max(start, token.position); play = play && token.playing; }
@@ -319,6 +331,7 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
     }
 
     private void boot(NativePlaybackSource source, long position) {
+        if (closed || container == null || activity.isFinishing()) return;
         try {
             source.requireCurrent();
             source.startPositionMs = position;
@@ -520,7 +533,10 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         @Override public boolean toggle() {
             InlineDualPlayer p = p(); if (p == null) return false;
             if (p.foreground == null && p.boot == null) { p.retryFailed(); return true; } // 确定键重试
+            // Silenced by a focus loss while "playing": OK resumes (asks for focus again), never pauses.
+            if (p.playing && !p.focusAllowed) { p.rearmFocus(); return true; }
             p.playing = !p.playing; if (p.coordinator != null) p.coordinator.setPlaying(p.playing);
+            if (p.playing) p.rearmFocus();
             if (p.foreground != null) { p.nativeUiTicket = null; p.nativeUi(p.foreground.source.aweme, p.playing); }
             return true;
         }
@@ -578,7 +594,10 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
 
     /** A child Activity (author, detail, login) or the launcher covers us: free both decoders. */
     private void onHostPaused() {
-        if (closed || !owning()) return;
+        if (closed) return;
+        // Even while nothing is owned yet (retry gap, boot posted after native stop), pending work
+        // must never start a decoder behind the next Activity.
+        if (!owning()) { ++epoch; ++playSequence; if (container != null) teardown(); return; }
         NativeExoSlot owner = foreground != null ? foreground : boot;
         if (owner == null) { // failure pill: keep the row so resume re-resolves it, free the container/audio focus
             Object failed = failedAweme.get();
@@ -591,11 +610,14 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
     }
 
     private void onHostResumed() {
-        final Resume token = resume; resume = null;
+        final Resume token = resume;
         if (closed || token == null) return;
         final long sequence = playSequence;
-        // Native onResume may itself re-issue w() for the same row; that path wins if it arrives.
+        // Native fragment onResume may itself re-issue w() for the same row (after this callback):
+        // that path consumes the token (position + paused state); otherwise we boot it ourselves.
         ui.postDelayed(() -> {
+            if (resume != token) return;
+            resume = null;
             if (closed || owning() || sequence != playSequence || !isEnabled(activity)) return;
             Object aweme = token.aweme.get(); View feed = aweme == null ? null : findFeed(activity, aweme);
             if (aweme == null || feed == null) return;
@@ -624,13 +646,18 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         retries.put(id, now);
         lastReason = reason + "，重试中";
         final long generation = ++epoch; final long at = position;
+        // A row that was sliding in when the old one failed is what is on screen now: play that.
+        final NativePlaybackSource landing = pendingSource; pendingSource = null;
         ui.postDelayed(() -> {
             if (closed || epoch != generation) return;
-            View feed = findFeed(activity, aweme); if (feed == null || !attach(feed)) return;
-            NativePlaybackSource source = resolve(aweme, MediaSourceResolver.currentReadinessScope());
-            if (source == null) { showFailure(aweme, sourceProblem(aweme)); return; }
+            Object row = aweme; long start = at;
+            View feed = findFeed(activity, aweme);
+            if (feed == null && landing != null) { row = landing.aweme; start = 0; feed = findFeed(activity, row); }
+            if (feed == null || !attach(feed)) return;
+            NativePlaybackSource source = resolve(row, MediaSourceResolver.currentReadinessScope());
+            if (source == null) { showFailure(row, sourceProblem(row)); return; }
             scope = source.scope; known.clear(); known.put(source.id, source);
-            bootAfterNative(source, at, playing);
+            bootAfterNative(source, start, playing);
         }, 300);
     }
 
@@ -693,7 +720,8 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         removeGuard(); pendingSource = null;
         unveil();
         if (audio != null) audio.abandonAudioFocus(focus);
-        focusHeld = false; predicted = null; known.clear();
+        focusHeld = false; focusAllowed = true; predicted = null; known.clear();
+        ++epoch; ++playSequence; // pending boot / retry / fallback / resume work is void from here
         if (container != null && container.getParent() instanceof ViewGroup) ((ViewGroup) container.getParent()).removeView(container);
         container = null; status = null; pager = new WeakReference<>(null);
     }
@@ -727,7 +755,7 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         if (container != null) teardown();
         FrameLayout parent = (FrameLayout) feed.getParent();
         container = new FrameLayout(activity);
-        container.setTag("tv-inline-dual");
+        container.setTag("carplay-tv-overlay"); // ours: every native-tree walk skips it
         container.setClickable(false); container.setFocusable(false);
         container.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         parent.addView(container, parent.indexOfChild(feed) + 1, new FrameLayout.LayoutParams(-1, -1));
@@ -742,13 +770,19 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
     private void installGuard(View feed) {
         removeGuard();
         frameGuard = () -> { layoutFrame(); return true; };
-        feed.getViewTreeObserver().addOnPreDrawListener(frameGuard); guardOwner = new WeakReference<>(feed);
+        guardObserver = feed.getViewTreeObserver();
+        guardObserver.addOnPreDrawListener(frameGuard); guardOwner = new WeakReference<>(feed);
     }
+    /** Removed from the observer it was added to: a detached feed returns a new floating observer. */
     private void removeGuard() {
         View owner = guardOwner.get();
-        if (owner != null && frameGuard != null && owner.getViewTreeObserver().isAlive()) owner.getViewTreeObserver().removeOnPreDrawListener(frameGuard);
-        frameGuard = null; guardOwner = new WeakReference<>(null);
+        if (frameGuard != null) {
+            if (guardObserver != null && guardObserver.isAlive()) guardObserver.removeOnPreDrawListener(frameGuard);
+            if (owner != null && owner.getViewTreeObserver().isAlive()) owner.getViewTreeObserver().removeOnPreDrawListener(frameGuard);
+        }
+        frameGuard = null; guardObserver = null; guardOwner = new WeakReference<>(null);
     }
+    private ViewTreeObserver guardObserver;
     /**
      * Before every frame while attached. Each slot scene (above the pager) follows its page's actual
      * position, so the outgoing video slides out playing and a held first frame slides in. The scene
@@ -771,7 +805,7 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
                     && container.indexOfChild(slot.scene) > container.indexOfChild(foreground.scene)) foreground.scene.bringToFront();
             if (slot.scene.getTranslationY() != y) slot.scene.setTranslationY(y);
             // Not laid out: drawn (latches its first frame) but invisible under the foreground.
-            slot.park(slot != foreground && !laidOut);
+            slot.park(!laidOut && (slot != foreground || !current(feed, slot.source.aweme)));
             if (holder == null) { slot.coverHole(null); continue; }
             try {
                 Object cover = field(holder, "mCoverView");
@@ -963,20 +997,38 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         if (!(feed instanceof ViewGroup)) return null;
         View recycler = ((ViewGroup) feed).getChildAt(0); if (!(recycler instanceof ViewGroup)) return null;
         ViewGroup pages = (ViewGroup) recycler;
-        java.lang.reflect.Method lookup = recycler.getClass().getMethod("getChildViewHolder", View.class);
         for (int i = 0; i < pages.getChildCount(); i++) {
-            Object holder = lookup.invoke(recycler, pages.getChildAt(i));
+            Object holder = childHolder(pages, pages.getChildAt(i));
             if (holder == null) continue;
-            try { if (holder.getClass().getMethod("v").invoke(holder) == aweme) return holder; }
-            catch (NoSuchMethodException other) { /* not a video page */ }
+            Method v = noArg(holder.getClass(), "v");
+            if (v != null && v.invoke(holder) == aweme) return holder; // no v(): not a video page
         }
         return null;
     }
+    /** Per-class reflection cache with negative entries: layoutFrame runs on every frame, so no
+     * lookups, allocations or exceptions there after the first time (main thread only). */
+    private static final Map<String, Object> REFLECTED = new HashMap<>();
+    private static final Object MISSING = new Object();
     private static Object field(Object object, String name) throws Exception {
-        for (Class<?> type = object.getClass(); type != null; type = type.getSuperclass()) {
-            try { return type.getField(name).get(object); } catch (NoSuchFieldException absent) { /* parent */ }
+        Class<?> type = object.getClass();
+        String key = type.getName() + '#' + name;
+        Object f = REFLECTED.get(key);
+        if (f == null) {
+            f = MISSING;
+            try { f = type.getField(name); } catch (NoSuchFieldException absent) { /* cached as missing */ }
+            REFLECTED.put(key, f);
         }
-        return null;
+        return f == MISSING ? null : ((java.lang.reflect.Field) f).get(object);
+    }
+    private static Method noArg(Class<?> type, String name) {
+        String key = type.getName() + '(' + name;
+        Object m = REFLECTED.get(key);
+        if (m == null) {
+            m = MISSING;
+            try { m = type.getMethod(name); } catch (NoSuchMethodException absent) { /* cached as missing */ }
+            REFLECTED.put(key, m);
+        }
+        return m == MISSING ? null : (Method) m;
     }
 
     /** Device-declared hardware decoding for BOTH adjacent sources at once (AVC and/or HEVC),

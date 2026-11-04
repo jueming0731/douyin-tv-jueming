@@ -124,7 +124,7 @@ public final class TvControls implements TvUi.Host {
     private static final String VIEW_PAGER2 = "androidx.viewpager2.widget.ViewPager2";
     private static final String OVERLAY_TAG = "carplay-tv-overlay";
     private static final long TICK_MS = 250, LONG_PRESS_MS = 500, HINT_MS = 2500, SEEK_REPEAT_MS = 180;
-    private static final long PAGER_CACHE_MS = 120, TINT_CACHE_MS = 800, LAYOUT_THROTTLE_MS = 250, SUPPRESS_MIN_MS = 500;
+    private static final long PAGER_CACHE_MS = 300, TINT_CACHE_MS = 800, LAYOUT_THROTTLE_MS = 250, SUPPRESS_MIN_MS = 500;
     private static final long NON_FEED_GRACE_MS = 600, FEED_MISSING_MS = 5000, ONLY_PERSON_TTL_MS = 15000;
     private static final Object HOST_OWNER = new Object();
 
@@ -269,6 +269,9 @@ public final class TvControls implements TvUi.Host {
                     CharSequence text = a[2] instanceof CharSequence ? (CharSequence) a[2] : null;
                     TvControls host = active;
                     if (host == null || host.closed || text == null || text.length() == 0) return false;
+                    // Nobody would see our hint (app in the background, another window on top):
+                    // let the original toast show.
+                    if (STOPPED.containsKey(host.activity) || !host.activity.hasWindowFocus()) return false;
                     String value = text.toString();
                     host.ui.post(() -> { if (!host.closed) host.hint(value); });
                     return true;
@@ -702,7 +705,8 @@ public final class TvControls implements TvUi.Host {
         }
         boolean paused = feed && paused();
         if (feed && !covered && paused && !lastPaused) { try { hud.showProgress(true); hud.showLongPressHint(); } catch (Throwable ignored) {} }
-        lastPaused = paused;
+        // Only a pause the HUD has shown counts: back from a full page the badge + bar return.
+        lastPaused = paused && feed && !covered;
         if (!keyHintShown && feed && !covered && stack.isEmpty() && focus && active == this && special == LegacyChromeSuppressor.PAGE_VIDEO) {
             try {
                 if (hud.currentAweme(pager) != null) {
@@ -881,6 +885,9 @@ public final class TvControls implements TvUi.Host {
 
     @Override public void open(TvUi.Layer layer) {
         if (layer == null || closed || overlay == null) return;
+        // The user moved on (list, panel, dialog…): a channel switch still waiting for its native
+        // page must not pop its card page over this layer later.
+        if (!(layer instanceof GridPage) && channelList != null) { try { channelList.directory().cancelPending(); } catch (Throwable ignored) {} }
         // Grid pages are built per visit (channel cards, author, topic…): drop the view after close
         // so they never pile up in the overlay holding native lists/fragments.
         if (layer instanceof GridPage) transientLayers.add(layer);
@@ -1136,7 +1143,8 @@ public final class TvControls implements TvUi.Host {
             if (okDown != 0 && isOk(code) && e.getDownTime() == okDown) return repeatOk(e);
         }
         View root = root();
-        if (root != null && PrivacyControls.hasOverlay(root)) return PrivacyControls.keyOverlay(root, e);
+        // The consent overlay is detected by the 4 Hz state sync, not by a full tree walk per key.
+        if (root != null && consent && PrivacyControls.hasOverlay(root)) return PrivacyControls.keyOverlay(root, e);
         if (!windowFocus() || ModalNavigation.hasBlockingWindow(activity)) return false;
         TvUi.Layer top = top();
         if (top != null) return layerKey(top, e, down);

@@ -26,7 +26,7 @@ public class DualPlayerOcclusionSourceContractTest {
   String body=player.substring(frame,end);
   assertTrue("every video page: native texture and ambient blur cover are veiled",body.contains("childHolder(pages, page)")&&body.contains("field(holder, \"t\")")&&body.contains("blurCover(page)"));
   assertTrue("the hole follows the native cover until the real geometry is known",body.contains("slot.coverHole(")&&body.contains("rectIn((View) cover, page)"));
-  assertTrue("a prewarm scene without a laid-out page is parked, never the foreground",body.contains("slot.park(slot != foreground && !laidOut)"));
+  assertTrue("a scene without a laid-out page is parked (the foreground only once another row is current)",body.contains("slot.park(!laidOut && (slot != foreground || !current(feed, slot.source.aweme)))"));
   assertFalse("no per-view veil of the cover any more: the scene covers the page",body.contains("wanted.add((View) cover)"));
   int decorate=body.indexOf("slot.decorate("),hole=body.indexOf("slot.coverHole(laidOut");
   assertTrue("side ambience is prepared from the native cover before the hole is shown",decorate>0&&decorate<hole);
