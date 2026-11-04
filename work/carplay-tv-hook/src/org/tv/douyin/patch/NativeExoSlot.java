@@ -28,6 +28,8 @@ final class NativeExoSlot implements PlaybackHandoff.Player, TextureView.Surface
         void ready(NativeExoSlot slot, long frame);
         void failed(NativeExoSlot slot);
         void completed(NativeExoSlot slot);
+        /** Decoder, output and scene are gone (final release); a new slot may be opened now. */
+        void released(NativeExoSlot slot);
     }
     final PlaybackHandoff.Ticket ticket;
     final NativePlaybackSource source;
@@ -79,7 +81,7 @@ final class NativeExoSlot implements PlaybackHandoff.Player, TextureView.Surface
             player.prepare(context,source,output,new NativeExoEngine.Events(){
                 public void size(int w,int h){if(!closed){videoWidth=w;videoHeight=h;fit();freezeIfReady();}}
                 public void frame(){if(!closed){trace("rendering_start");gate.decoded();freezeIfReady();}}
-                public void prepared(){if(!closed){trace("prepared_not_frame");prepared=true;player.setVolume(0,0);if(ticket==null)player.start();freezeIfReady();}}
+                public void prepared(){if(!closed){trace("prepared_not_frame");prepared=true;player.setVolume(0,0);if(ticket==null||bootMode)player.start();freezeIfReady();}}
                 public void error(int code){trace("error_"+code);failure();}
                 public void ended(){if(!closed&&promoted)ui.post(()->{if(!closed)listener.completed(NativeExoSlot.this);});}
             });
@@ -93,7 +95,7 @@ final class NativeExoSlot implements PlaybackHandoff.Player, TextureView.Surface
     private void freezeIfReady() {
         if(closed||promoted||!prepared||!gate.ready()||videoWidth<=0||videoHeight<=0||texture.getWidth()<=0||texture.getHeight()<=0)return;
         fit();
-        if(ticket==null) {
+        if(ticket==null||bootMode) {
             // Boot (non-prewarmed) playback never pauses at its first frame: a pause/resume
             // restarts the audio track and is visible as a stall right after the first frame.
             if(announced)return;announced=true;heldPosition=player.getCurrentPosition();captureDecoration();
@@ -193,6 +195,19 @@ final class NativeExoSlot implements PlaybackHandoff.Player, TextureView.Surface
         trace("stopping");
         ui.postDelayed(this::finalRelease,250);
     }
+    private boolean bootMode;
+    /**
+     * The coordinator handed this still-preparing prewarm slot over for an explicit switch: from now
+     * on it behaves like a boot slot — no pause at its first frame, playback (silent until the host
+     * grants audio) starts as soon as it is prepared, and its first frame is announced as ready.
+     */
+    void becomeBoot() {
+        if(closed||bootMode)return;
+        bootMode=true;trace("prewarm_to_boot");
+        if(pausedAtFrame){final long frame=gate.frame();ui.post(()->{if(!closed&&!promoted)listener.ready(this,frame);});return;}
+        if(prepared&&player!=null)player.start();
+        freezeIfReady();
+    }
     private void finalRelease() {
         try{if(player!=null){player.release();player=null;}}catch(RuntimeException failure){player=null;}
         if(output!=null){output.release();output=null;}
@@ -201,6 +216,7 @@ final class NativeExoSlot implements PlaybackHandoff.Player, TextureView.Surface
         // Let GC reclaim the tiny bitmap: RenderThread may still hold the previous display list.
         background=null;
         trace("released");
+        listener.released(this);
     }
     boolean released() { return closed&&player==null&&output==null; }
     private void failure() { if(closed||failed)return;failed=true;ui.post(()->{if(!closed)listener.failed(this);}); }

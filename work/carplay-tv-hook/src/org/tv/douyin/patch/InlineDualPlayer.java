@@ -291,8 +291,7 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
             if (from >= 0 && to >= 0 && from != to) direction = to > from ? 1 : -1;
             if (!settled(source.aweme)) { pendingSource = source; pendingPlaying = play; return; } // hand over when the slide lands
             pendingSource = null;
-            Result result = coordinator.request(item(source));
-            Log.i(TAG, "request result=" + result + " state=" + (coordinator == null ? "closed" : coordinator.state()));
+            handOver(source, play);
             return;
         }
         bootAfterNative(source, position, play);
@@ -828,11 +827,44 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         View feed = pager.get();
         if (feed == null || !current(feed, target.aweme)) return; // user moved on again; newer play wins
         boolean play = pendingPlaying;
-        ui.post(() -> {
-            if (closed || coordinator == null) return;
-            playing = play;
+        ui.post(() -> handOver(target, play));
+    }
+    /**
+     * The user has landed on {@code target}. Prepared (first frame held): the seamless handoff, at
+     * once. Not prepared yet: never keep the old video running behind the new page and never throw a
+     * half-prepared decoder away — the in-flight prewarm becomes the boot player and starts the
+     * moment it has a frame; with nothing in flight the row boots right now (no wait-then-restart).
+     */
+    private void handOver(NativePlaybackSource target, boolean play) {
+        if (closed || coordinator == null) return;
+        playing = play;
+        for (NativeExoSlot slot : slots) if (slot.source.aweme == target.aweme && slot.holdingFrame()) {
             Result result = coordinator.request(item(target));
-            Log.i(TAG, "settled request result=" + result);
+            Log.i(TAG, "handover request result=" + result);
+            return;
+        }
+        PlaybackHandoff.Player kept = coordinator.takeWarm(item(target));
+        if (kept instanceof NativeExoSlot && slots.contains(kept)) { adoptAsBoot((NativeExoSlot) kept, play); return; }
+        Log.i(TAG, "handover without prewarm: boot now");
+        bootAfterNative(target, 0, play);
+    }
+    /** A prewarm slot handed over by {@link PlaybackHandoff#takeWarm}: continue it as the boot player. */
+    private void adoptAsBoot(NativeExoSlot slot, boolean play) {
+        coordinator = null; foreground = null; foregroundTicket = null; predicted = null;
+        playing = play; ++epoch;
+        prune();
+        boot = slot; slot.source.startPositionMs = 0;
+        bootDeadline = SystemClock.uptimeMillis() + 8000;
+        Log.i(TAG, "settled before first frame: prewarm continues as boot");
+        slot.becomeBoot();
+        startTicking();
+    }
+    /** The old decoder is fully gone: prepare the next neighbour now instead of on the next tick. */
+    @Override public void released(NativeExoSlot slot) {
+        ui.post(() -> {
+            if (closed) return;
+            prune();
+            if (coordinator != null && coordinator.state() == State.ACTIVE && playing && focusAllowed && !serial) prewarmNext();
         });
     }
     /** Mirror the original holder's reaction to native Playing/Paused events, which no longer fire:

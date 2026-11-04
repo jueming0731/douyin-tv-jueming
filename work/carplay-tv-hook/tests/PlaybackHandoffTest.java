@@ -405,6 +405,25 @@ public final class PlaybackHandoffTest {
             }
             r.c.close(); yes(r.players.stream().allMatch(x->x.released),"all released");
         });
+        run("landing before the warm frame hands the in-flight player over instead of restarting", () -> {
+            Rig r=new Rig(); r.warm("b"); P b=r.last(); P a=r.players.get(0);
+            Player kept=r.c.takeWarm(item("b"));
+            yes(kept==b,"the half-prepared warm player is handed over, not released");
+            yes(!b.released && b.releases==0,"kept player keeps decoding");
+            yes(a.released && r.audio==null,"old foreground stopped and silent at once");
+            yes(r.c.state()==State.FALLBACK && r.fallbacks==0,"session closed without a restart fallback");
+            r.c.close(); yes(!b.released,"closing the finished session never touches the handed-over player");
+        });
+        run("takeWarm refuses another target or a missing warm", () -> {
+            Rig r=new Rig(); yes(r.c.takeWarm(item("b"))==null,"no warm: nothing to take");
+            r.warm("b"); yes(r.c.takeWarm(item("c"))==null,"other target: nothing taken");
+            yes(r.c.state()!=State.FALLBACK && !r.players.get(0).released,"session untouched when nothing was taken");
+        });
+        run("takeWarm never hands over when the old decoder cannot be released", () -> {
+            Rig r=new Rig(); r.warm("b"); P b=r.last(); r.releaseFails=true;
+            yes(r.c.takeWarm(item("b"))==null,"no handover while the hardware may be held");
+            yes(r.fatals==1 && r.reason==Failure.RELEASE_FAILED,"reported as release failure");
+        });
         Rig threadRig=new Rig(); final boolean[] rejected={false};
         Thread t=new Thread(()->{try{threadRig.c.tick();}catch(IllegalStateException expected){rejected[0]=true;}});
         t.start();t.join();yes(rejected[0],"cross-thread mutation rejected");scenarios++;

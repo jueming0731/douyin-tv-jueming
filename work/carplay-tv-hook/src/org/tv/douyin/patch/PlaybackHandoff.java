@@ -314,6 +314,32 @@ public final class PlaybackHandoff {
     }
 
     /** Pause/background/destroy: host can re-adopt a fresh session on resume, no stale reuse. */
+    /**
+     * The user has landed on {@code item} but its warm player has no evidenced frame yet. Rather
+     * than keep the old video playing behind the new page and, on timeout, stop everything and
+     * start over, the caller takes that in-flight warm player (and owns it from now on: it starts as
+     * soon as it has a frame), the foreground is stopped and this session closes as FALLBACK. Null
+     * when there is no live warm player for {@code item} or a presentation is in flight.
+     */
+    public Player takeWarm(Item item) {
+        check(); Objects.requireNonNull(item);
+        if (closed || warm == null || !warm.ticket.item.equals(item) || presenting != null) return null;
+        Slot kept = warm; warm = null;
+        closed = true; requested = null; terminal = State.FALLBACK;
+        boolean previous = portCall; portCall = true;
+        boolean stopped = true;
+        try {
+            try { host.revokeAudio(); } catch (RuntimeException failure) { stopped = false; }
+            Slot slot = active; active = null;
+            if (slot != null) stopped &= releasePlayer(slot.player);
+        } finally { portCall = previous; }
+        if (!stopped || !unreleased.isEmpty()) {
+            // The old decoder may still hold the hardware: give the kept one back and report it.
+            warm = null; releasePlayer(kept.player); notifyFatal(Failure.RELEASE_FAILED); return null;
+        }
+        return kept.player;
+    }
+
     public void close() {
         check(); if (closed) return;
         closed = true; requested = null;
