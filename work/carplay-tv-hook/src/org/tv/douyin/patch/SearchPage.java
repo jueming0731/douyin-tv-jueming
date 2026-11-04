@@ -92,7 +92,8 @@ public final class SearchPage implements TvUi.Layer {
 
     // ---- views
     private FrameLayout root, content, viewport;
-    private TextView inputText, status, footer;
+    private TextView inputText, footer;
+    private TvState status;
     private final TextView[] keys = new TextView[KEY_COUNT];
     private LinearLayout middle, grid;
     private final TextView[] tabs = new TextView[2];
@@ -405,10 +406,9 @@ public final class SearchPage implements TvUi.Layer {
         grid.setPadding(px(SIDE_PAD), px(VIEW_PAD), px(SIDE_PAD), px(VIEW_PAD + TvStyle.SAFE_Y));
         viewport.addView(grid, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        status = TvStyle.muted(TvStyle.text(c, "", 26, TvStyle.MUTED, false));
-        status.setGravity(Gravity.CENTER_HORIZONTAL);
-        FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP);
-        sp.topMargin = px(VIEW_PAD + 140);
+        status = new TvState(c);
+        FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        sp.topMargin = px(VIEW_PAD + 160);
         viewport.addView(status, sp);
 
         footer = TvStyle.muted(TvStyle.text(c, "加载中…", 22, TvStyle.MUTED, false));
@@ -540,20 +540,18 @@ public final class SearchPage implements TvUi.Layer {
         boolean loadingMore = !items.isEmpty() && (tab == TAB_VIDEO ? videos != null && videos.loading() : userLoading);
         if (loadingMore) grid.addView(footer, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(60)));
 
-        String message = "";
-        if (items.isEmpty() && !searched.isEmpty()) {
-            if (tab == TAB_VIDEO) {
-                if (videos == null || videos.failed()) message = "加载失败，按确定重试";
-                else if (videos.loading()) message = "加载中…";
-                else message = "没有找到相关视频";
-            } else {
-                if (userFailed) message = "加载失败，按确定重试";
-                else if (userLoading || !userLoaded) message = "加载中…";
-                else message = "没有找到相关用户";
-            }
+        boolean resFocus = column == COL_RES;
+        if (!items.isEmpty()) status.hide();
+        else if (searched.isEmpty()) status.set("manage_search", "用拼音首字母搜索", "例如 dcyd 搜索 稻城亚丁，也可以直接选联想词和热搜", null, false);
+        else if (tab == TAB_VIDEO) {
+            if (videos == null || videos.failed()) status.set("cloud_off", "加载失败", "检查网络后重试", "重试", resFocus);
+            else if (videos.loading()) status.set("hourglass_empty", "正在搜索…", null, null, false);
+            else status.set("search_off", "没有找到相关视频", "换个关键词试试", null, false);
+        } else {
+            if (userFailed) status.set("cloud_off", "加载失败", "检查网络后重试", "重试", resFocus);
+            else if (userLoading || !userLoaded) status.set("hourglass_empty", "正在搜索…", null, null, false);
+            else status.set("person_outline", "没有找到相关用户", "换个关键词试试", null, false);
         }
-        status.setText(message);
-        status.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
         if (resIndex >= cards.size()) resIndex = cards.size() - 1;
         if (column == COL_RES && resIndex >= 0) styleCard(resIndex, true);
     }

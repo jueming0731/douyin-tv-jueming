@@ -71,6 +71,7 @@ public final class ChannelList implements TvUi.Layer {
         root.addView(sheet, sheetParams);
 
         LinearLayout column = TvStyle.column(c);
+        column.setClipChildren(true);
         column.setPadding(TvStyle.px(c, 56 - EDGE), TvStyle.px(c, 44), TvStyle.px(c, 32 - EDGE), TvStyle.px(c, 44));
         sheet.addView(column, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -120,7 +121,7 @@ public final class ChannelList implements TvUi.Layer {
 
         fade = new View(c);
         fade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0x000e1018, 0xb30e1018}));
-        viewport.addView(fade, TvStyle.frame(ViewGroup.LayoutParams.MATCH_PARENT, TvStyle.px(c, 120), Gravity.BOTTOM));
+        fade.setVisibility(View.GONE); // rows are clipped cleanly at the viewport edge; no banded fade block
         // 搜索 / 我的 / 设置 / 退出 stay pinned below the scrolling channels, always visible.
         footer = TvStyle.column(c);
         footer.setPadding(TvStyle.px(c, EDGE), 0, TvStyle.px(c, EDGE), TvStyle.px(c, EDGE));
@@ -267,7 +268,7 @@ public final class ChannelList implements TvUi.Layer {
                     LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                     p.topMargin = TvStyle.px(c, 14);
                     p.bottomMargin = TvStyle.px(c, 4);
-                    p.leftMargin = TvStyle.px(c, 22);
+                    p.leftMargin = TvStyle.px(c, 76); // aligned with row labels (22 pad + 40 icon + 14)
                     list.addView(label, p);
                 }
                 group = e.group;
@@ -279,14 +280,15 @@ public final class ChannelList implements TvUi.Layer {
     private Row row(Context c, ChannelDirectory.Entry e) {
         LinearLayout view = TvStyle.line(c);
         view.setPadding(TvStyle.px(c, 22), 0, TvStyle.px(c, 22), 0);
-        if (e.icon != null) {
-            TextView icon = TvStyle.icon(c, e.icon, 34, TvStyle.INK);
-            icon.setAlpha(.9f);
-            LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(TvStyle.px(c, 40), ViewGroup.LayoutParams.MATCH_PARENT);
-            ip.rightMargin = TvStyle.px(c, 14);
-            view.addView(icon, ip);
-        }
-        TextView title = TvStyle.text(c, e.title, TvStyle.TEXT_ROW, TvStyle.INK, false);
+        TextView icon = TvStyle.icon(c, e.icon == null ? "" : e.icon, 32, TvStyle.INK);
+        icon.setAlpha(.9f);
+        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(TvStyle.px(c, 40), ViewGroup.LayoutParams.MATCH_PARENT);
+        ip.rightMargin = TvStyle.px(c, 14);
+        view.addView(icon, ip);
+        // Inside its own group "直播 · 体育" reads as "体育": the group header already says 直播.
+        String shown = e.title;
+        if (!e.group.isEmpty() && shown.startsWith(e.group + " · ")) shown = shown.substring(e.group.length() + 3);
+        TextView title = TvStyle.text(c, shown, TvStyle.TEXT_ROW, TvStyle.INK, false);
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
         view.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));

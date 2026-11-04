@@ -103,7 +103,8 @@ public final class GridPage implements TvUi.Layer {
     // views
     private final FrameLayout root;
     private final View avatar, avatarIcon;
-    private final TextView title, subtitle, status, footer;
+    private final TextView title, subtitle, footer;
+    private final TvState state;
     private final LinearLayout tabRow;
     private final ArrayList<TextView> tabViews = new ArrayList<>();
     private final ListView list;
@@ -299,13 +300,10 @@ public final class GridPage implements TvUi.Layer {
         root.addView(list, listLp);
 
         // ---- loading / empty / error
-        status = TvStyle.keep(TvStyle.text(c, "", TvStyle.TEXT_ROW, TvStyle.INK, false));
-        status.setGravity(Gravity.CENTER);
-        status.setSingleLine(true);
-        status.setPadding(px(36), 0, px(36), 0);
-        FrameLayout.LayoutParams statusLp = TvStyle.frame(ViewGroup.LayoutParams.WRAP_CONTENT, px(TvStyle.ROW_H), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        statusLp.topMargin = gridTop + px(200);
-        root.addView(status, statusLp);
+        state = new TvState(c);
+        FrameLayout.LayoutParams statusLp = TvStyle.frame(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        statusLp.topMargin = gridTop + px(150);
+        root.addView(state, statusLp);
 
         bindHeader();
     }
@@ -550,19 +548,19 @@ public final class GridPage implements TvUi.Layer {
 
     private void updateStatus() {
         Tab t = current();
-        String text = "";
-        boolean focusable = false;
-        if (t.items.isEmpty()) {
-            if (t.failed) { text = "加载失败，按确定重试"; focusable = true; }
-            else if (t.loading || !t.loaded) text = "正在加载…";
-            else text = t.empty;
-        }
-        status.setText(text);
-        status.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
-        boolean focused = focusable && region == R_GRID;
-        status.setBackground(focusable ? TvStyle.pill(c, focused ? TvStyle.FOCUS_FILL : TvStyle.ROW_SOFT) : null);
-        status.setTextColor(focused ? TvStyle.FOCUS_INK : focusable ? TvStyle.INK : TvStyle.MUTED);
+        if (!t.items.isEmpty()) state.hide();
+        else if (t.failed) state.set("cloud_off", "加载失败", "检查网络后重试", "重试", region == R_GRID);
+        else if (t.loading || !t.loaded) state.set("hourglass_empty", "正在加载…", null, null, false);
+        else state.set(emptyIcon(t), t.empty, null, null, false);
         footer.setText(!t.items.isEmpty() && t.loading && t.moreRequested ? "正在加载更多…" : "");
+    }
+
+    private static String emptyIcon(Tab t) {
+        if (t.history) return "history";
+        String label = String.valueOf(t.label);
+        if (label.contains("点赞")) return "favorite_border";
+        if (label.contains("收藏")) return "star_border";
+        return "video_library";
     }
 
     void bindHeader() {

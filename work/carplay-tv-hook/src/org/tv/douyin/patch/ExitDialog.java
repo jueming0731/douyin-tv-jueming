@@ -42,23 +42,28 @@ public final class ExitDialog implements TvUi.Layer {
         card = TvStyle.column(c);
         card.setGravity(Gravity.CENTER_HORIZONTAL);
         int pad = TvStyle.px(c, 48);
-        card.setPadding(pad, pad, pad, pad);
+        card.setPadding(pad, TvStyle.px(c, 52), pad, pad);
         card.setElevation(TvStyle.px(c, 40));
         root.addView(card, TvStyle.frame(TvStyle.px(c, 640), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
 
+        TextView mark = TvStyle.icon(c, "logout", 40, TvStyle.INK);
+        mark.setBackground(TvStyle.pill(c, 0x1fffffff));
+        card.addView(mark, new LinearLayout.LayoutParams(TvStyle.px(c, 88), TvStyle.px(c, 88)));
         TextView title = TvStyle.text(c, "退出抖音？", 36, TvStyle.INK, true);
         title.setGravity(Gravity.CENTER);
-        card.addView(title, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        titleParams.topMargin = TvStyle.px(c, 24);
+        card.addView(title, titleParams);
         TextView detail = TvStyle.text(c, "正在播放的视频会停止", 24, TvStyle.MUTED, false);
         detail.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams detailParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        detailParams.topMargin = TvStyle.px(c, 12);   // gap 30, margin-top -18
+        detailParams.topMargin = TvStyle.px(c, 14);
         card.addView(detail, detailParams);
 
         LinearLayout buttons = TvStyle.line(c);
         buttons.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rowParams.topMargin = TvStyle.px(c, 30);
+        rowParams.topMargin = TvStyle.px(c, 40);
         card.addView(buttons, rowParams);
         for (int i = 0; i < pills.length; i++) {
             TextView pill = TvStyle.text(c, i == CANCEL ? "取消" : "退出", 28, TvStyle.INK, false);

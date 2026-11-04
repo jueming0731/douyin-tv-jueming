@@ -38,7 +38,7 @@ public class ChannelDirectoryRegressionTest {
  @Test public void flatListIsGroupedInSpecOrderFromNativeModels(){
   List<ChannelDirectory.Entry> list=directory.refresh();
   assertEquals(Arrays.asList("当前视频","推荐","同城","放映厅","关注","短剧","直播 · 推荐","直播 · 体育","发现 · 美食","发现 · 影视","搜索","我的","设置","退出"),titles(list));
-  assertEquals(Arrays.asList("","推荐","推荐","推荐","关注 · 短剧","关注 · 短剧","直播","直播","发现","发现","tail","tail","tail","tail"),groups(list));
+  assertEquals(Arrays.asList("","首页","首页","首页","关注 · 短剧","关注 · 短剧","直播","直播","发现","发现","tail","tail","tail","tail"),groups(list));
   assertEquals("home:free",list.get(5).key);assertEquals("The 免费看剧 tab is listed once, as 短剧",1,Collections.frequency(titles(list),"短剧"));
   assertFalse(titles(list).contains("免费看剧"));
   assertEquals("live:12",list.get(7).key);assertEquals(ChannelDirectory.KIND_LIVE,list.get(7).kind);assertTrue(list.get(7).opensFirstItem());

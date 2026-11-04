@@ -73,7 +73,7 @@ import java.util.Map;
 public final class ChannelDirectory {
     public static final int KIND_VIDEO = 0, KIND_FEED = 1, KIND_THEATER = 2, KIND_FOLLOW_LIVE = 3,
             KIND_LIVE = 4, KIND_DISCOVER = 5, KIND_PAGE = 6, KIND_EXIT = 7;
-    public static final String GROUP_TOP = "", GROUP_FEED = "推荐", GROUP_FOLLOW = "关注 · 短剧",
+    public static final String GROUP_TOP = "", GROUP_FEED = "首页", GROUP_FOLLOW = "关注 · 短剧",
             GROUP_LIVE = "直播", GROUP_DISCOVER = "发现", GROUP_TAIL = "tail";
     public static final String KEY_VIDEO = "video", KEY_FOLLOW_LIVE = "follow-live", KEY_LIVE = "live",
             KEY_DISCOVER = "discover", KEY_SEARCH = "search", KEY_PROFILE = "profile",

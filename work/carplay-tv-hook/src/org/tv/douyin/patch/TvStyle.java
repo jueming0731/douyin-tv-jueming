@@ -73,12 +73,17 @@ public final class TvStyle {
     /** Floating translucent sheet: video-colour tint fading into dark glass, hairline border. */
     public static Drawable sheet(Context c, int tint, int radius) {
         int r = Color.red(tint), g = Color.green(tint), b = Color.blue(tint);
+        // Tint carried through the whole sheet (top-left strongest, never fading to flat black).
         GradientDrawable base = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{Color.argb(158, r, g, b), Color.argb(140, 22, 25, 36), Color.argb(158, 14, 16, 24)});
+                new int[]{Color.argb(176, mix(r, 30, .35f), mix(g, 34, .35f), mix(b, 48, .35f)),
+                          Color.argb(168, mix(r, 22, .72f), mix(g, 25, .72f), mix(b, 36, .72f)),
+                          Color.argb(176, mix(r, 14, .86f), mix(g, 16, .86f), mix(b, 24, .86f))});
         base.setCornerRadius(px(c, radius));
         base.setStroke(Math.max(1, px(c, 1.5f)), SHEET_BORDER);
         return base;
     }
+
+    private static int mix(int value, int toward, float amount) { return Math.round(value + (toward - value) * amount); }
 
     public static GradientDrawable round(Context c, int color, int radius) {
         GradientDrawable d = new GradientDrawable();
@@ -92,8 +97,10 @@ public final class TvStyle {
     /** Background of a translucent full-page (grid/search/login): blurred-looking colour wash. */
     public static Drawable page(Context c, int tint) {
         int r = Color.red(tint), g = Color.green(tint), b = Color.blue(tint);
+        // Fully opaque: a full page must never let a native page show through.
         GradientDrawable wash = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{Color.argb(230, r / 2 + 10, g / 2 + 10, b / 2 + 14), Color.argb(245, 12, 14, 20), 0xff07090d});
+                new int[]{Color.rgb(mix(r, 12, .45f), mix(g, 14, .45f), mix(b, 20, .45f)),
+                          Color.rgb(mix(r, 12, .8f), mix(g, 14, .8f), mix(b, 20, .8f)), 0xff090b10});
         return wash;
     }
 
