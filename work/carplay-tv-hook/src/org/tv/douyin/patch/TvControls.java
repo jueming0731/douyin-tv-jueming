@@ -356,7 +356,7 @@ public final class TvControls implements TvUi.Host {
         if (!attached) return;
         if (feedKind()) { PlaybackLayout.setFullscreen(true); ui.post(PlaybackLayout::refitAll); }
         try { activity.getWindow().getDecorView().setSystemUiVisibility(5894); } catch (Throwable ignored) {}
-        if (kind == TvActivities.Kind.MAIN && LiveEntry.enteredAt() != 0 && !LiveEntry.pending()) LiveEntry.clearEntry();
+        if (kind == TvActivities.Kind.MAIN && LiveEntry.enteredAt() != 0) LiveEntry.clearEntry();
         if (wasSuspended) { pagerCache = null; pagerAt = 0; tintAt = 0; }
         layoutPass();
         ui.removeCallbacks(tick);
@@ -393,7 +393,6 @@ public final class TvControls implements TvUi.Host {
         for (TvUi.Layer layer : new ArrayList<>(stack)) { try { layer.onClose(); } catch (Throwable ignored) {} }
         stack.clear();
         if (channelList != null) { try { channelList.directory().cancelPending(); } catch (Throwable ignored) {} }
-        if (kind == TvActivities.Kind.MAIN) { try { LiveEntry.cancel(); } catch (Throwable ignored) {} }
         if (followingSource != null) { try { followingSource.release(); } catch (Throwable ignored) {} followingSource = null; }
         if (hud != null) { try { hud.release(); } catch (Throwable ignored) {} }
         if (liveRoom != null) { try { liveRoom.release(); } catch (Throwable ignored) {} }
@@ -672,7 +671,7 @@ public final class TvControls implements TvUi.Host {
         if (!periodic || !nonFeed || consent || !stack.isEmpty() || !focus || channelList == null) return;
         if (now - stackChangedAt < NON_FEED_GRACE_MS) return;
         boolean pending = false;
-        try { pending = (directory != null && directory.pending()) || LiveEntry.pending(); } catch (Throwable ignored) {}
+        try { pending = directory != null && directory.pending(); } catch (Throwable ignored) {}
         if (pending || now - nonFeedSince < NON_FEED_GRACE_MS) return;
         if (missing) hint(dead && suppressor.nativeStatus() == LegacyChromeSuppressor.STATUS_ERROR ? "网络异常，换个频道试试" : ChannelDirectory.EMPTY_HINT);
         open(channelList);

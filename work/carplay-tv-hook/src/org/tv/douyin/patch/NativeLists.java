@@ -261,6 +261,38 @@ public final class NativeLists {
         return s;
     }
 
+    /** 我关注的直播: the followed people live now, as the native follow tab's skylight lists them. */
+    public static Source followLive(Activity activity, Callback callback) {
+        if (activity == null) return Source.failed(callback, UNAVAILABLE);
+        Source s = new Source(Source.GRID, null, null, "", -1, false, false, "", "", callback);
+        s.followHost = activity;
+        s.startedAt = SystemClock.uptimeMillis();
+        s.loading = true;
+        MAIN.post(s.pollTask);
+        return s;
+    }
+
+    /** Card for one followed live: room cover (else the owner's avatar), owner nickname, viewers. */
+    static Card followCard(FollowActions.Item item) {
+        if (item == null || item.room == null) return null;
+        Object room = item.room;
+        String cover = text(optional(room, "getCoverUrl"));
+        if (cover.isEmpty()) { Object owner = optional(room, "getOwner"); Object avatar = owner == null ? null : optional(owner, "getAvatarThumb"); cover = imageUrl(avatar); }
+        String title = text(optional(room, "getTitle")).replaceAll("[\\p{Cntrl}\\s]+", " ").trim();
+        long viewers = number(optional(room, "getUserCount"));
+        String badge = viewers > 0 ? TvStyle.count(viewers) + " 人在看" : "直播中";
+        return new Card(room, "", title.isEmpty() ? item.title : item.title + " · " + title, item.title, cover, -1, 0, item.roomId, badge);
+    }
+
+    /** First url of a live ImageModel (getUrls / mUrls), "" when none. */
+    private static String imageUrl(Object image) {
+        if (image == null) return "";
+        Object urls = optional(image, "getUrls");
+        if (!(urls instanceof List)) urls = fieldOrNull(image, "mUrls");
+        if (urls instanceof List) for (Object u : (List<?>) urls) if (u instanceof String && !((String) u).isEmpty()) return (String) u;
+        return "";
+    }
+
     /** True when {@code grid}'s adapter lists 短剧 albums (AlbumInfoStruct with a title). */
     static boolean isAlbumGrid(View grid) {
         try {
@@ -381,6 +413,8 @@ public final class NativeLists {
         private String category = "";
         /** GRID over the 短剧 album grid instead of a live room grid. */
         private boolean albums;
+        /** GRID over the followed live rooms of the follow tab's skylight (我关注的直播). */
+        private Activity followHost;
         private final int mode;
         private final Object model, param;
         private final String uid, contextKey, contextId;
@@ -413,6 +447,7 @@ public final class NativeLists {
         public boolean released() { return released; }
         /** True when the native model reports more pages. */
         public boolean hasMore() {
+            if (mode == GRID && followHost != null) return false;
             if (mode == GRID) return grid != null && grid.isAttachedToWindow() && gridItems().size() < 200;
             if (model == null) return false;
             try { Object v = model.getClass().getMethod(mode == ILIST ? "g" : "k").invoke(model); return Boolean.TRUE.equals(v); }
@@ -422,6 +457,7 @@ public final class NativeLists {
         /** Current native list converted to Cards (or Persons for following). */
         public List<Object> items() {
             ArrayList<Object> out = new ArrayList<>();
+            if (mode == GRID && followHost != null) { for (FollowActions.Item it : FollowActions.items(followHost)) { Card c = followCard(it); if (c != null) out.add(c); } return out; }
             if (mode == GRID) { for (Object it : gridItems()) { Card c = albums ? albumCard(it) : roomCard(it); if (c != null) out.add(c); } return out; }
             if (model == null) return out;
             Object raw;
@@ -636,6 +672,16 @@ public final class NativeLists {
                     q4.invoke(nativePage, recycler, card.aweme, "");
                     return true;
                 }
+                if (followHost != null) {
+                    // The native follow-tab skylight entry of the picked person (never the first one).
+                    for (FollowActions.Item it : FollowActions.items(followHost)) {
+                        if (it.room != card.aweme && it.roomId != card.roomId) continue;
+                        LiveEntry.noteEntry(LiveEntry.ORIGIN_FOLLOW, "我关注的直播");
+                        LiveEntry.noteFollowRooms(followHost, it.roomId); // 上下 in the room walks the followed lives
+                        return FollowActions.click(followHost, it.key);
+                    }
+                    return false;
+                }
                 return albums ? clickAlbum(activity, card.aweme, 0) : clickRoom(activity, card.roomId, 0);
             } catch (Throwable unavailable) { return false; }
         }
@@ -699,7 +745,7 @@ public final class NativeLists {
         }
         private final Runnable pollTask = new Runnable() { @Override public void run() {
             if (released || mode != GRID) return;
-            int count = gridItems().size();
+            int count = followHost != null ? FollowActions.items(followHost).size() : gridItems().size();
             long now = SystemClock.uptimeMillis();
             if (count != seenCount) { seenCount = count; loading = false; if (count > 0) success(); }
             else if (count == 0 && now - startedAt > 10000) { loading = false; error(LOAD_FAILED); return; }

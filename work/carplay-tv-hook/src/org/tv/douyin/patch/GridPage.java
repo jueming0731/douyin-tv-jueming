@@ -215,6 +215,19 @@ public final class GridPage implements TvUi.Layer {
         return page;
     }
 
+    /** 我关注的直播: the followed people live now (native follow-tab skylight); OK enters that person's room. */
+    public static GridPage followLive(TvUi.Host host) {
+        Header h = new Header();
+        h.title = "我关注的直播";
+        h.circle = false; h.icon = "sensors";
+        final Activity activity = host.activity();
+        ArrayList<Tab> list = new ArrayList<>();
+        list.add(new Tab(h.title, "关注的人现在都没有在直播", cb -> NativeLists.followLive(activity, cb), false));
+        GridPage page = new GridPage(host, h, list);
+        page.onBack = host::openChannels;
+        return page;
+    }
+
     /** 短剧 channel card page: albums of the native theater grid; OK opens the album through its native card. */
     public static GridPage dramaChannel(TvUi.Host host, String title, final View grid) {
         Header h = new Header();

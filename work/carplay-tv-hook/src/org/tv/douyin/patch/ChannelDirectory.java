@@ -56,16 +56,16 @@ import java.util.Map;
  * <li>Which native tab carries the server title 免费看剧 is not in the smali. It is matched by title
  * first (home, then discover, then live), then by home tabDef {@code theater}; both are shown as
  * 短剧. The startup inventory log settles the mapping on the first online run.</li>
- * <li>The theater grid's fields are Kotlin view delegates; the first item is found as the bound
- * holder with an itemView click listener in the largest visible RecyclerView under the theater
- * fragment's root. Clicks in the album/history sub-grids ({@code k.r}/{@code l.e}) were not traced
- * to their launch target.</li>
- * <li>Auto-opening the first grid item after an asynchronous load (discover, theater, live) has
- * only been checked against smali; it needs a full-application online run.</li>
- * <li>我关注的直播: v5 09 describes a page listing the followed live rooms. That page is not part of
- * this component, so without a {@link Router} the entry enters the first followed room through
- * the native skylight holder click. Rooms are only readable while the follow tab is current, so the
- * entry is listed only when rooms were seen in the last {@link #FOLLOW_LIVE_TTL_MS} ms.</li>
+ * <li>Hierarchy rule (as the original app): a channel never enters an item by itself. 直播 / 发现 /
+ * 短剧 / 我关注的直播 open our card page over the native list of that level (category room grid,
+ * DiscoveryFragment list, theater album grid, follow-tab skylight); the user picks, and OK goes
+ * through that card's own native click. BACK walks back level by level.</li>
+ * <li>The theater album grid is the largest visible RecyclerView whose adapter lists
+ * AlbumInfoStruct (AlbumListAdapter BaseAdapter.L) under the theater fragment's root.</li>
+ * <li>Card pages over native lists have only been checked against smali and fixtures; they need a
+ * full-application online run.</li>
+ * <li>我关注的直播: rooms are only readable while the follow tab is current, so the entry is listed
+ * only when rooms were seen in the last {@link #FOLLOW_LIVE_TTL_MS} ms.</li>
  * <li>A single 直播 / 发现 entry is listed when the section button is natively clickable but its
  * categories were never loaded (the native page models only exist after the first visit).</li>
  * </ul>
@@ -110,9 +110,8 @@ public final class ChannelDirectory {
             this.key = key; this.title = title; this.group = group; this.icon = icon; this.kind = kind; this.tabDef = tabDef; this.liveId = liveId; this.account = account;
         }
         /**
-         * GRID kinds act once the tab is current: 直播 / 发现 / 短剧 open our card page over the native
-         * grid (the user picks a card), discover in feed mode stops after the tab, 我关注的直播
-         * enters the first followed room.
+         * GRID kinds act once the tab is current: 直播 / 发现 / 短剧 / 我关注的直播 open our card page
+         * over the native list (the user picks a card), discover in feed mode stops after the tab.
          */
         public boolean opensFirstItem() { return kind == KIND_THEATER || kind == KIND_LIVE || kind == KIND_FOLLOW_LIVE || kind == KIND_DISCOVER; }
         @Override public String toString() { return key + "=" + title; }
@@ -465,7 +464,7 @@ public final class ChannelDirectory {
             }
             boolean opened = section == TYPE_HOME ? (entry.kind == KIND_FOLLOW_LIVE ? openFollowLive(activity) : openTheater(menu))
                     : section == TYPE_LIVE ? openLiveRoom(menu) : openDiscoverItem(menu);
-            if (opened) { token++; log("channel opened " + (entry.kind == KIND_LIVE || entry.kind == KIND_DISCOVER ? "card page " : "first item ") + entry.key); return DONE; }
+            if (opened) { token++; log("channel opened card page " + entry.key); return DONE; }
             return WAIT;
         }
 
@@ -526,13 +525,13 @@ public final class ChannelDirectory {
             return true;
         }
 
+        /** The follow tab is current: show the followed people live now and let the user pick one
+         * (the native skylight is a picker too); never enter the first room by itself. */
         private boolean openFollowLive(Activity activity) {
-            List<FollowActions.Item> rooms = FollowActions.items(activity);
-            if (rooms.isEmpty()) return false;
+            if (FollowActions.items(activity).isEmpty()) return false;
             followLiveSeenAt = SystemClock.uptimeMillis();
-            LiveEntry.noteEntry(LiveEntry.ORIGIN_FOLLOW, "我关注的直播");
-            LiveEntry.noteFollowRooms(activity, rooms.get(0).roomId);
-            return FollowActions.click(activity, rooms.get(0).key);
+            host.open(GridPage.followLive(host));
+            return true;
         }
 
         private boolean openLiveRoom(Object menu) throws ReflectiveOperationException {
