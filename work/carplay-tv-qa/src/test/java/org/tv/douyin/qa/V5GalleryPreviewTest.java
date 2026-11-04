@@ -58,7 +58,7 @@ public class V5GalleryPreviewTest {
  private static final String[] TITLES={"清晨五点的牛奶海","海边落日骑行","雨夜的老街小吃","山顶云海延时","猫咪第一次见雪","城市夜景航拍","沙漠星空露营"};
  private static final int[][] PALETTES={{0xff1e3c72,0xfff6a35b},{0xffe96443,0xff904e95},{0xff0f2027,0xff2c7744},{0xff355c7d,0xffc06c84},{0xffeecda3,0xffef629f},{0xff141e30,0xff4ca1af},{0xff42275a,0xffd4a056}};
  /** The fixture loader never downloads: paint each bound cover so focus, ring and backdrop read. */
- private static void paintCovers(View v){
+ static void paintCovers(View v){
   if(v instanceof com.ss.android.ugc.aweme.base.ui.RemoteImageView){com.ss.android.ugc.aweme.base.ui.RemoteImageView r=(com.ss.android.ugc.aweme.base.ui.RemoteImageView)v;
    if(r.nativeImage instanceof com.ss.android.ugc.aweme.base.model.UrlModel&&r.getDrawable()==null){
     String url=((com.ss.android.ugc.aweme.base.model.UrlModel)r.nativeImage).getUrlList().toString();int[] p=PALETTES[Math.abs(url.hashCode())%PALETTES.length];

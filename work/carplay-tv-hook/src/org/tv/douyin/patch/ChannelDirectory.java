@@ -88,10 +88,10 @@ public final class ChannelDirectory {
     private static final String HOME_FOLLOW_PAGE = "f.b.a.a.a.d.q.m", THEATER_PAGE = "f.b.a.a.a.g.a.q.f";
     private static final String DISCOVER_GRID = "f.b.a.a.a.w.d.e", DISCOVER_FEED = "f.b.a.a.a.w.d.j";
     private static final String DISCOVER_ADAPTER = "f.b.a.a.a.w.d.u.b", DISCOVER_CHANNEL_PAGE = "f.b.a.a.a.w.d.d";
-    private static final String DISCOVER_HOLDER = "f.b.a.a.a.w.d.v.c", DISCOVER_STRIP = "com.bytedance.dux.tabs.DuxTabLayout";
+    private static final String DISCOVER_STRIP = "com.bytedance.dux.tabs.DuxTabLayout";
     private static final String LIVE_DRAWER = "f.a.a.a.s.f", LIVE_PAGE = "f.a.a.a.f.f1", LIVE_ADAPTER = "f.a.a.a.f.j1";
     private static final String LIVE_STRIP = "com.bytedance.android.live.iotdux.tabs.DuxTabLayout";
-    private static final String LIVE_HOLDER = "f.a.a.a.f.d2.e0", RECYCLER = "androidx.recyclerview.widget.RecyclerView";
+    private static final String RECYCLER = "androidx.recyclerview.widget.RecyclerView";
     private static final int TYPE_HOME = 1, TYPE_LIVE = 8, TYPE_DISCOVER = 7, SIDEBAR_ID = 0x7f0a0777;
     private static final int DISCOVER_TABS_ID = 0x7f0a0521, DISCOVER_PAGER_ID = 0x7f0a0522;
     private static final String FREE_DRAMA = "免费看剧", SHORT_DRAMA = "短剧";
@@ -110,9 +110,9 @@ public final class ChannelDirectory {
             this.key = key; this.title = title; this.group = group; this.icon = icon; this.kind = kind; this.tabDef = tabDef; this.liveId = liveId; this.account = account;
         }
         /**
-         * GRID kinds act once the tab is current: 直播 / 发现 open our card page over the native grid
-         * (the user picks a card), 短剧 (theater) opens its first item, discover in feed mode stops
-         * after the tab, 我关注的直播 enters the first followed room.
+         * GRID kinds act once the tab is current: 直播 / 发现 / 短剧 open our card page over the native
+         * grid (the user picks a card), discover in feed mode stops after the tab, 我关注的直播
+         * enters the first followed room.
          */
         public boolean opensFirstItem() { return kind == KIND_THEATER || kind == KIND_LIVE || kind == KIND_FOLLOW_LIVE || kind == KIND_DISCOVER; }
         @Override public String toString() { return key + "=" + title; }
@@ -518,8 +518,12 @@ public final class ChannelDirectory {
             Object fragment = ((List<?>) pages).get(index);
             if (!isClass(fragment, THEATER_PAGE)) return false;
             View root = fragmentView(fragment);
-            View recycler = largestVisibleRecycler(root);
-            return recycler != null && clickFirst(recycler, null, null);
+            // The current theater sub-page's album grid becomes our 短剧 card page; the user picks
+            // the drama (OK clicks its native card), we never jump into the first one.
+            View grid = largestAlbumGrid(root);
+            if (grid == null) return false;
+            host.open(GridPage.dramaChannel(host, entry.title, grid));
+            return true;
         }
 
         private boolean openFollowLive(Activity activity) {
@@ -544,7 +548,7 @@ public final class ChannelDirectory {
             if (!((View) recycler).isAttachedToWindow()) return false;
             // The native category grid is where users pick a room: show it as our card page
             // (rooms read from that grid, OK enters through its card), never jump into room #1.
-            String title = entry.title.startsWith("直播 · ") ? entry.title : "直播 · " + entry.title;
+            String title = entry.title.startsWith("直播 · ") || SHORT_DRAMA.equals(entry.title) ? entry.title : "直播 · " + entry.title;
             if (KEY_LIVE.equals(entry.key)) title = "直播";
             host.open(GridPage.liveChannel(host, title, (View) recycler));
             return true;
@@ -562,7 +566,7 @@ public final class ChannelDirectory {
             Object recycler = field(fragment, "I");
             if (!(recycler instanceof View) || !((View) recycler).isAttachedToWindow()) return false;
             // Same for 发现: the channel's card grid (its own list model), OK opens the card natively.
-            String title = KEY_DISCOVER.equals(entry.key) ? "发现" : entry.title.startsWith("发现 · ") ? entry.title : "发现 · " + entry.title;
+            String title = KEY_DISCOVER.equals(entry.key) ? "发现" : entry.title.startsWith("发现 · ") || SHORT_DRAMA.equals(entry.title) ? entry.title : "发现 · " + entry.title;
             host.open(GridPage.discoverChannel(host, title, fragment));
             return true;
         }
@@ -706,48 +710,25 @@ public final class ChannelDirectory {
         try { Object root = fragment.getClass().getMethod("getView").invoke(fragment); return root instanceof View ? (View) root : null; }
         catch (Throwable unavailable) { return null; }
     }
-    private static View largestVisibleRecycler(View root) {
+    /** Largest visible RecyclerView under {@code root} whose adapter lists 短剧 albums. */
+    private static View largestAlbumGrid(View root) {
         if (root == null || !root.isAttachedToWindow()) return null;
-        View[] best = new View[1]; long[] area = new long[1];
-        collectRecycler(root, best, area, new Rect());
-        return best[0];
-    }
-    private static void collectRecycler(View view, View[] best, long[] area, Rect rect) {
-        if (view.getVisibility() != View.VISIBLE) return;
-        if (isClass(view, RECYCLER)) {
-            if (view.isShown() && view.getGlobalVisibleRect(rect)) {
-                long a = (long) rect.width() * rect.height();
-                if (a > area[0]) { area[0] = a; best[0] = view; }
-            }
-            return;
+        ArrayList<View> found = new ArrayList<>();
+        collectRecyclers(root, found);
+        View best = null; long area = 0; Rect rect = new Rect();
+        for (View v : found) {
+            if (!NativeLists.isAlbumGrid(v) || !v.getGlobalVisibleRect(rect)) continue;
+            long a = (long) rect.width() * rect.height();
+            if (a > area) { area = a; best = v; }
         }
-        if (view instanceof ViewGroup) { ViewGroup g = (ViewGroup) view; for (int i = 0; i < g.getChildCount(); i++) collectRecycler(g.getChildAt(i), best, area, rect); }
+        return best;
     }
-    /**
-     * Clicks the bound holder with the lowest adapter position whose itemView carries the native
-     * click listener. {@code holderClass}/{@code boundField} (non-null) restrict to bound content holders.
-     */
-    private static boolean clickFirst(View recycler, String holderClass, String boundField) {
-        if (!(recycler instanceof ViewGroup) || !recycler.isAttachedToWindow() || !isClass(recycler, RECYCLER)) return false;
-        try {
-            ViewGroup group = (ViewGroup) recycler;
-            View target = null; int best = Integer.MAX_VALUE;
-            for (int i = 0; i < group.getChildCount(); i++) {
-                View child = group.getChildAt(i);
-                Object holder = recycler.getClass().getMethod("getChildViewHolder", View.class).invoke(recycler, child);
-                if (holder == null || (holderClass != null && !isClass(holder, holderClass))) continue;
-                if (boundField != null && field(holder, boundField) == null) continue;
-                Object item = field(holder, "itemView");
-                Object position = holder.getClass().getMethod("getAdapterPosition").invoke(holder);
-                if (!(item instanceof View) || !(position instanceof Number) || ((Number) position).intValue() < 0) continue;
-                View view = (View) item;
-                if (!view.isAttachedToWindow() || !view.isEnabled() || !view.hasOnClickListeners()) continue;
-                int at = ((Number) position).intValue();
-                if (at < best) { best = at; target = view; }
-            }
-            return target != null && target.performClick();
-        } catch (Throwable unavailable) { return false; }
+    private static void collectRecyclers(View view, List<View> out) {
+        if (view.getVisibility() != View.VISIBLE) return;
+        if (isClass(view, RECYCLER) && view.isShown()) out.add(view);
+        if (view instanceof ViewGroup) { ViewGroup g = (ViewGroup) view; for (int i = 0; i < g.getChildCount(); i++) collectRecyclers(g.getChildAt(i), out); }
     }
+
 
     private static Object field(Object object, String name) throws ReflectiveOperationException { return object == null ? null : object.getClass().getField(name).get(object); }
     private static Object call(Object object, String name) throws ReflectiveOperationException { return object.getClass().getMethod(name).invoke(object); }

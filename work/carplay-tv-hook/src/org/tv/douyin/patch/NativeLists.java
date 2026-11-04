@@ -98,6 +98,7 @@ public final class NativeLists {
     public static final String LOAD_FAILED = "加载失败", NOT_LOGGED_IN = "请先登录", UNAVAILABLE = "暂不可用";
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final String ALBUM = "f.b.a.a.a.g.d.h.c", ALBUM_ADAPTER = "f.b.a.a.a.g.a.q.k.b";
     private static long lastOpen;
 
     /** Result delivery; main thread. {@code items} is a fresh list the receiver may keep. */
@@ -248,6 +249,57 @@ public final class NativeLists {
         return s;
     }
 
+    /** 短剧 channel: the native album grid (AlbumListAdapter, items in BaseAdapter.L) of the theater tab. */
+    public static Source dramas(View grid, Callback callback) {
+        if (grid == null) return Source.failed(callback, UNAVAILABLE);
+        Source s = new Source(Source.GRID, null, null, "", -1, false, false, "", "", callback);
+        s.grid = grid;
+        s.albums = true;
+        s.startedAt = SystemClock.uptimeMillis();
+        s.loading = true;
+        MAIN.post(s.pollTask);
+        return s;
+    }
+
+    /** True when {@code grid}'s adapter lists 短剧 albums (AlbumInfoStruct with a title). */
+    static boolean isAlbumGrid(View grid) {
+        try {
+            Object adapter = grid == null ? null : grid.getClass().getMethod("getAdapter").invoke(grid);
+            Object list = adapter == null ? null : fieldOrNull(adapter, "L");
+            if (!(list instanceof List)) return false;
+            for (Object it : (List<?>) list) if (it != null) return ALBUM.equals(it.getClass().getName());
+            return ALBUM_ADAPTER.equals(adapter.getClass().getName());
+        } catch (Throwable unavailable) { return false; }
+    }
+
+    /** Native album grid items (BaseAdapter.L), copy, ≤ 200. */
+    static List<Object> albumItems(View grid) {
+        ArrayList<Object> out = new ArrayList<>();
+        try {
+            Object adapter = grid == null ? null : grid.getClass().getMethod("getAdapter").invoke(grid);
+            Object list = adapter == null ? null : fieldOrNull(adapter, "L");
+            if (!(list instanceof List)) return out;
+            List<?> items = (List<?>) list;
+            for (int i = 0, n = Math.min(items.size(), 200); i < n; i++) { Object it = items.get(i); if (it != null && ALBUM.equals(it.getClass().getName())) out.add(it); }
+        } catch (Throwable unavailable) { out.clear(); }
+        return out;
+    }
+
+    /** Card for one 短剧 album: portrait cover, title, "8.6分" or "共 N 集". */
+    static Card albumCard(Object album) {
+        if (album == null) return null;
+        String title = text(optional(album, "getTitle")).replaceAll("[\\p{Cntrl}\\s]+", " ").trim();
+        if (title.isEmpty()) return null;
+        String cover = firstUrl(optional(album, "getCover"));
+        if (cover.isEmpty()) cover = firstUrl(optional(album, "getLandScopeCoverOrDefault"));
+        String badge = "";
+        String score = text(optional(album, "getScore"));
+        try { if (!score.isEmpty() && Float.parseFloat(score) > 0) badge = score + " 分"; } catch (NumberFormatException ignored) { }
+        long episodes = number(optional(album, "getSeqsCount"));
+        if (badge.isEmpty() && episodes > 0) badge = "共 " + episodes + " 集";
+        return new Card(album, "", title, "", cover, -1, 0, 0, badge);
+    }
+
     /** The grid RecyclerView of a native DiscoveryFragment (field I). */
     static View pageGrid(Object fragment) { Object v = fieldOrNull(fragment, "I"); return v instanceof View ? (View) v : null; }
 
@@ -327,6 +379,8 @@ public final class NativeLists {
         private int seenCount = -1;
         private long moreAt, startedAt;
         private String category = "";
+        /** GRID over the 短剧 album grid instead of a live room grid. */
+        private boolean albums;
         private final int mode;
         private final Object model, param;
         private final String uid, contextKey, contextId;
@@ -359,7 +413,7 @@ public final class NativeLists {
         public boolean released() { return released; }
         /** True when the native model reports more pages. */
         public boolean hasMore() {
-            if (mode == GRID) return grid != null && grid.isAttachedToWindow() && liveItems(grid).size() < 200;
+            if (mode == GRID) return grid != null && grid.isAttachedToWindow() && gridItems().size() < 200;
             if (model == null) return false;
             try { Object v = model.getClass().getMethod(mode == ILIST ? "g" : "k").invoke(model); return Boolean.TRUE.equals(v); }
             catch (Throwable unavailable) { return false; }
@@ -368,7 +422,7 @@ public final class NativeLists {
         /** Current native list converted to Cards (or Persons for following). */
         public List<Object> items() {
             ArrayList<Object> out = new ArrayList<>();
-            if (mode == GRID) { for (Object room : liveItems(grid)) { Card c = roomCard(room); if (c != null) out.add(c); } return out; }
+            if (mode == GRID) { for (Object it : gridItems()) { Card c = albums ? albumCard(it) : roomCard(it); if (c != null) out.add(c); } return out; }
             if (model == null) return out;
             Object raw;
             try { raw = model.getClass().getMethod(mode == ILIST ? "d" : "i").invoke(model); }
@@ -582,7 +636,7 @@ public final class NativeLists {
                     q4.invoke(nativePage, recycler, card.aweme, "");
                     return true;
                 }
-                return clickRoom(activity, card.roomId, 0);
+                return albums ? clickAlbum(activity, card.aweme, 0) : clickRoom(activity, card.roomId, 0);
             } catch (Throwable unavailable) { return false; }
         }
 
@@ -611,6 +665,33 @@ public final class NativeLists {
             return false;
         }
 
+        /** GRID mode over the 短剧 album grid: scroll to the album and click its bound native card
+         * (network check, double-tap guard, then the native player page). */
+        private boolean clickAlbum(final Activity activity, final Object album, final int attempt) {
+            if (grid == null || !grid.isAttachedToWindow() || album == null) return false;
+            try {
+                List<Object> all = albumItems(grid);
+                int position = -1;
+                for (int i = 0; i < all.size(); i++) if (all.get(i) == album) { position = i; break; }
+                if (position < 0) {
+                    String id = text(optional(album, "getAlbumId"));
+                    for (int i = 0; i < all.size() && !id.isEmpty(); i++) if (id.equals(text(optional(all.get(i), "getAlbumId")))) { position = i; break; }
+                }
+                if (position < 0) return false;
+                if (attempt == 0) grid.getClass().getMethod("scrollToPosition", int.class).invoke(grid, position);
+                Object holder = grid.getClass().getMethod("findViewHolderForAdapterPosition", int.class).invoke(grid, position);
+                Object item = holder == null ? null : holder.getClass().getField("itemView").get(holder);
+                if (item instanceof View && ((View) item).isAttachedToWindow() && ((View) item).hasOnClickListeners()) return ((View) item).performClick();
+                if (attempt < 8) {
+                    MAIN.postDelayed(new Runnable() { @Override public void run() { if (!released) clickAlbum(activity, album, attempt + 1); } }, 60);
+                    return true;
+                }
+            } catch (Throwable unavailable) { /* fall through */ }
+            return false;
+        }
+
+        private List<Object> gridItems() { return albums ? albumItems(grid) : liveItems(grid); }
+
         /** GRID mode: the native paged list has no listener we can join; report changes ~2×/s. */
         private void poll() {
             MAIN.removeCallbacks(pollTask);
@@ -618,7 +699,7 @@ public final class NativeLists {
         }
         private final Runnable pollTask = new Runnable() { @Override public void run() {
             if (released || mode != GRID) return;
-            int count = liveItems(grid).size();
+            int count = gridItems().size();
             long now = SystemClock.uptimeMillis();
             if (count != seenCount) { seenCount = count; loading = false; if (count > 0) success(); }
             else if (count == 0 && now - startedAt > 10000) { loading = false; error(LOAD_FAILED); return; }

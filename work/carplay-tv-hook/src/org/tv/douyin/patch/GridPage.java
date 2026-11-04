@@ -215,6 +215,18 @@ public final class GridPage implements TvUi.Layer {
         return page;
     }
 
+    /** 短剧 channel card page: albums of the native theater grid; OK opens the album through its native card. */
+    public static GridPage dramaChannel(TvUi.Host host, String title, final View grid) {
+        Header h = new Header();
+        h.title = title == null || title.isEmpty() ? "短剧" : title;
+        h.circle = false; h.icon = "movie";
+        ArrayList<Tab> list = new ArrayList<>();
+        list.add(new Tab(h.title, "暂时没有短剧", cb -> NativeLists.dramas(grid, cb), false));
+        GridPage page = new GridPage(host, h, list);
+        page.onBack = host::openChannels;
+        return page;
+    }
+
     /** 音乐: music name, tabs 最热 (type 0) / 最新 (type 1); header from the native music detail. */
     public static GridPage music(TvUi.Host host, final String musicId, String name) {
         final Header h = new Header();
