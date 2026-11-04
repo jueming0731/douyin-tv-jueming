@@ -106,7 +106,15 @@ final class NativeExoSlot implements PlaybackHandoff.Player, TextureView.Surface
         if(background!=null)return;
         try {
             Bitmap captured=texture.getBitmap(32,32);
-            if(captured!=null){ambient.setImageBitmap(captured);background=captured;}
+            if(captured!=null){
+                if(!captured.isMutable())captured=captured.copy(Bitmap.Config.ARGB_8888,true);
+                CoverBackdrop.blur(captured,2,2);
+                android.graphics.drawable.BitmapDrawable soft=new android.graphics.drawable.BitmapDrawable(context.getResources(),captured);
+                soft.setFilterBitmap(true);
+                ambient.setImageDrawable(soft);background=captured;
+                // The side ambience eases in instead of popping over the letterbox.
+                if(TvStyle.animationsEnabled()){ambient.setAlpha(0f);ambient.animate().alpha(1f).setDuration(320).start();}
+            }
         } catch(RuntimeException | OutOfMemoryError unavailable) {
             trace("decoration_unavailable");
         }
@@ -146,7 +154,7 @@ final class NativeExoSlot implements PlaybackHandoff.Player, TextureView.Surface
     private void finalRelease() {
         try{if(player!=null){player.release();player=null;}}catch(RuntimeException failure){player=null;}
         if(output!=null){output.release();output=null;}
-        ambient.setImageDrawable(null);
+        ambient.animate().cancel();ambient.setImageDrawable(null);
         if(scene.getParent() instanceof FrameLayout)((FrameLayout)scene.getParent()).removeView(scene);
         // Let GC reclaim the tiny bitmap: RenderThread may still hold the previous display list.
         background=null;

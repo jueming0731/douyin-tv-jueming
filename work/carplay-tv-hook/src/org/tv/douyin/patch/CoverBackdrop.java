@@ -180,28 +180,30 @@ final class CoverBackdrop extends FrameLayout {
         return opaque >= 100 && (maxR - minR) + (maxG - minG) + (maxB - minB) > 24;
     }
 
-    /** Separable box blur, edges clamped, a few passes (≈ gaussian) on the tiny bitmap. */
-    private static void blur(Bitmap b) {
+    private static void blur(Bitmap b) { blur(b, RADIUS, PASSES); }
+
+    /** Separable box blur, edges clamped, a few passes (≈ gaussian); for tiny mutable bitmaps only. */
+    static void blur(Bitmap b, int radius, int passes) {
         int w = b.getWidth(), h = b.getHeight();
         int[] px = new int[w * h], tmp = new int[w * h];
         b.getPixels(px, 0, w, 0, 0, w, h);
-        for (int pass = 0; pass < PASSES; pass++) { box(px, tmp, w, h, true); box(tmp, px, w, h, false); }
+        for (int pass = 0; pass < passes; pass++) { box(px, tmp, w, h, true, radius); box(tmp, px, w, h, false, radius); }
         for (int i = 0; i < px.length; i++) px[i] |= 0xff000000;
         b.setPixels(px, 0, w, 0, 0, w, h);
     }
 
-    private static void box(int[] src, int[] dst, int w, int h, boolean horizontal) {
-        int n = horizontal ? w : h, lines = horizontal ? h : w, span = 2 * RADIUS + 1;
+    private static void box(int[] src, int[] dst, int w, int h, boolean horizontal, int radius) {
+        int n = horizontal ? w : h, lines = horizontal ? h : w, span = 2 * radius + 1;
         for (int line = 0; line < lines; line++) {
             int r = 0, g = 0, bl = 0;
-            for (int k = -RADIUS; k <= RADIUS; k++) {
+            for (int k = -radius; k <= radius; k++) {
                 int p = src[index(clamp(k, n), line, w, horizontal)];
                 r += (p >> 16) & 0xff; g += (p >> 8) & 0xff; bl += p & 0xff;
             }
             for (int i = 0; i < n; i++) {
                 dst[index(i, line, w, horizontal)] = 0xff000000 | ((r / span) << 16) | ((g / span) << 8) | (bl / span);
-                int add = src[index(clamp(i + RADIUS + 1, n), line, w, horizontal)];
-                int sub = src[index(clamp(i - RADIUS, n), line, w, horizontal)];
+                int add = src[index(clamp(i + radius + 1, n), line, w, horizontal)];
+                int sub = src[index(clamp(i - radius, n), line, w, horizontal)];
                 r += ((add >> 16) & 0xff) - ((sub >> 16) & 0xff);
                 g += ((add >> 8) & 0xff) - ((sub >> 8) & 0xff);
                 bl += (add & 0xff) - (sub & 0xff);

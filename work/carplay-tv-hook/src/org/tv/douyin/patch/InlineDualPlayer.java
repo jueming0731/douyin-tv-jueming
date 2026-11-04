@@ -39,6 +39,11 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
     private static final String TAG = "TVInlineDual";
     private static final String MANAGER = "f.b.a.a.a.q0.e.o";
     private static final String PREFS = "tv_playback", KEY = "inline_dual";
+    /** Item layout 0x7f0d0062 "m0": FeedGroundBlurCoverPresenter's blurred origin cover for videos
+     * narrower than the page. It sits BELOW the native TextureView but ABOVE our container, so on a
+     * page we present it would cover our whole frame (audio only, stale blurred cover). */
+    private static final int NATIVE_BLUR_COVER = 0x7f0a0217;
+    private final Map<View, WeakReference<View>> blurCovers = new WeakHashMap<>();
     private static final Map<Activity, InlineDualPlayer> players = new WeakHashMap<>();
     private static final Map<String, Boolean> capability = new HashMap<>();
     private static WeakReference<Activity> resumed = new WeakReference<>(null);
@@ -730,6 +735,8 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
                 Object texture = field(holder, "t"), cover = field(holder, "mCoverView");
                 if (texture instanceof View) wanted.add((View) texture);
                 if (cover instanceof View) wanted.add((View) cover);
+                View blur = blurCover(page);
+                if (blur != null) wanted.add(blur);
                 if (page != null && page.getBackground() != null) clearBackground(page);
             } catch (Exception ignored) {}
         }
@@ -740,6 +747,18 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         }
         for (View v : wanted) { if (!veiled.containsKey(v)) veiled.put(v, v.getAlpha() == 0f ? 1f : v.getAlpha()); if (v.getAlpha() != 0f) v.setAlpha(0f); }
         handOverIfSettled();
+    }
+    /** The page's native ambient blur view (cached per recycled page view), or null. */
+    private View blurCover(View page) {
+        if (page == null) return null;
+        WeakReference<View> cached = blurCovers.get(page);
+        if (cached == null) {
+            View found = page.findViewById(NATIVE_BLUR_COVER);
+            // Weak value: the child references its page (the key) through mParent.
+            cached = new WeakReference<>(found != null && found != page && found.getClass().getName().endsWith("RemoteImageView") ? found : null);
+            blurCovers.put(page, cached);
+        }
+        return cached.get();
     }
     private void clearBackground(View view) { if (view != null && view.getBackground() != null) { veiledBackground.put(view, view.getBackground()); view.setBackground(null); } }
     private void unveil() {
