@@ -22,32 +22,51 @@ import static org.junit.Assert.*;
  * Design review renders of the playback screen (fullscreen HUD) and the MENU right panel through the
  * real TvControls host at 1920×1080, with a duck-typed native item (author, counts, caption, music,
  * topics) and a painted stand-in frame. No player, no network: layout, type and translucency only,
- * never playback behaviour. Writes build/previews/v5-playback.png and v5-video-panel.png.
+ * never playback behaviour. Writes build/previews/v5-playback.png, v5-paused.png (the right column
+ * lifted above the progress bar) and v5-video-panel.png. With the locally prepared native tree the
+ * right column uses the native drawables, as on the device.
  */
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk=30,manifest=Config.NONE,application=TvAssetApplication.class,qualifiers="w1920dp-h1080dp-land-mdpi")
+@Config(sdk=30,manifest=Config.NONE,application=TvAssetApplication.class,qualifiers="w1920dp-h1080dp-land-mdpi",shadows=TvControlsRegressionTest.PlaybackProbe.class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
 public class V5PlaybackPreviewTest {
- private ActivityController<MainActivityFixture> controller;private MainActivityFixture app;
+ private ActivityController<MainActivityFixture> controller;private MainActivityFixture app;private boolean nativeIcons;
  @Before public void start(){
-  com.ss.android.ugc.aweme.profile.api.UserManager.reset();
+  com.ss.android.ugc.aweme.profile.api.UserManager.reset();TvControlsRegressionTest.PlaybackProbe.reset();
   controller=Robolectric.buildActivity(MainActivityFixture.class).setup().windowFocusChanged(true);app=controller.get();
   app.pager.removeAllViews();
   Recycler recycler=new Recycler(app);Holder holder=new Holder(app,new Aweme());recycler.holder=holder;
   recycler.addView(holder.itemView,new FrameLayout.LayoutParams(-1,-1));app.pager.addView(recycler,new FrameLayout.LayoutParams(-1,-1));
+  nativeIcons=NativeIconProbe.useLocalTree("../carplay-tv-patch/res");
   TvControls.install(app);layout();settle();
  }
- @After public void stop(){TvControls.release(app);controller.pause().stop().destroy();}
+ @After public void stop(){TvControls.release(app);controller.pause().stop().destroy();NativeIconProbe.reset();}
  private void layout(){View decor=app.getWindow().getDecorView();decor.measure(View.MeasureSpec.makeMeasureSpec(1920,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(1080,View.MeasureSpec.EXACTLY));decor.layout(0,0,1920,1080);ShadowLooper.shadowMainLooper().idle();}
  private void settle(){for(int i=0;i<3;i++){ShadowLooper.shadowMainLooper().idleFor(Duration.ofMillis(300));layout();}paintAvatars(app.getWindow().getDecorView());}
  private void press(int key){app.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,key));app.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,key));settle();}
 
  @Test public void renderPlaybackAndVideoPanel()throws Exception{
+  View decor=app.getWindow().getDecorView();
+  assertEquals("like, comment and favourite use the native drawables when the app has them",nativeIcons?3:0,count(decor,"rail-native"));
+  assertFalse("the native 更多 (share) is not part of the column",shows(decor,"更多"));
   save("v5-playback.png");
+  pause(true);save("v5-paused.png");pause(false);
   press(KeyEvent.KEYCODE_MENU);
   save("v5-video-panel.png");
   press(KeyEvent.KEYCODE_BACK);
+ }
+
+ private static int count(View v,Object tag){int n=tag.equals(v.getTag())&&v.isShown()?1:0;if(v instanceof ViewGroup)for(int i=0;i<((ViewGroup)v).getChildCount();i++)n+=count(((ViewGroup)v).getChildAt(i),tag);return n;}
+ private static boolean shows(View v,String text){if(v instanceof TextView&&v.isShown()&&text.contentEquals(((TextView)v).getText()))return true;if(v instanceof ViewGroup)for(int i=0;i<((ViewGroup)v).getChildCount();i++)if(shows(((ViewGroup)v).getChildAt(i),text))return true;return false;}
+
+ /** The fixture pager is not the native feed adapter, so OK does not reach playback: drive the HUD's
+  *  paused state directly (what the host does on OK) with the probe reporting "paused". */
+ private void pause(boolean paused)throws Exception{
+  TvControlsRegressionTest.PlaybackProbe.paused=paused;
+  java.lang.reflect.Field active=TvControls.class.getDeclaredField("active");active.setAccessible(true);
+  java.lang.reflect.Field hud=TvControls.class.getDeclaredField("hud");hud.setAccessible(true);
+  ((FullscreenHud)hud.get(active.get(null))).showProgress(paused);settle();
  }
 
  // ------------------------------------------------------------------ duck-typed native item

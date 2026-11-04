@@ -22,6 +22,7 @@ import android.view.ViewOutlineProvider;
 import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.lang.reflect.Method;
@@ -45,10 +46,15 @@ import java.util.WeakHashMap;
  *
  * <p>What it draws, all inside the 96×54 safe area at 1920×1080 design pixels:
  * <ul>
- * <li>right rail (right 96, vertically centred): 84px author avatar with a 4px white ring and a red
- * "+" badge (not followed) or a white check badge (followed); when the author is live, a red ring and
- * a "直播中" label instead. Below it like / comment / favourite, outlined icons by default, like turns
- * red filled when liked, favourite white filled when favourited, counts re-read every refresh.</li>
+ * <li>right rail, the native item's own column (layout 0x7f0d0067 b-c) scaled for the TV and moved
+ * inside the safe area: bottom-anchored at right 96 / bottom 72 (lifted above the progress bar while
+ * it shows), 84px author avatar with a 4px white ring and a red "+" badge (not followed) or a white
+ * check badge (followed), or a red ring and "直播中" when live; then like / comment / favourite drawn
+ * with the native drawables (heart 0x7f0801a3, red 0x7f0801a2 when liked; bubble 0x7f0801a0; star
+ * 0x7f0801a8, gold 0x7f08019f when favourited; FeedRightLikePresenter etc.), counts below, and the
+ * native music disc (vinyl 0x7f0801b5 with the music cover, FeedRightMusicCoverPresenter) turning
+ * while playing. The native "更多" (share 0x7f0d0071) is deliberately not drawn. Without the native
+ * drawables (previews, tests) the icon font stands in.</li>
  * <li>bottom-left caption (left 96, bottom 72, 760 wide): "@nickname" 34 bold, description 28 (max 2
  * lines; fades to one line 3 s after playback of a new item starts, back to 2 lines while paused or
  * {@link #setExpanded(boolean) expanded}), music note icon + music 24; plus a 380px bottom gradient.</li>
@@ -122,6 +128,26 @@ public final class FullscreenHud {
     private static final int RING_NONE = 0, RING_WHITE = 1, RING_LIVE = 2;
     private static final int STRIP_MAX = 11;
     private static final int TEXT_SHADOW = 0x99000000;
+    /** Native drawables of the item's right column, by their resource-table names in the rebuilt APK. */
+    static final String NATIVE_LIKE = "APKTOOL_RENAMED_0x7f0801a3", NATIVE_LIKED = "APKTOOL_RENAMED_0x7f0801a2",
+            NATIVE_COMMENT = "APKTOOL_RENAMED_0x7f0801a0", NATIVE_FAVORITE = "APKTOOL_RENAMED_0x7f0801a8",
+            NATIVE_FAVORITED = "APKTOOL_RENAMED_0x7f08019f", NATIVE_DISC = "APKTOOL_RENAMED_0x7f0801b5";
+    private static final int RAIL_ICON = 68, DISC = 84, DISC_COVER = 46, RAIL_BOTTOM = 72;
+    /** The disc turns at 20 steps a second (one turn in 8 s): enough for a slow disc, and it never
+     * asks the window for a full 60 Hz redraw on top of the video. */
+    private static final long SPIN_FRAME_MS = 50; private static final float SPIN_STEP = 2.25f;
+
+    /** Where the native drawables come from; a seam so previews can supply them off-device. */
+    interface IconSource { Drawable get(Context c, String name); }
+    static IconSource icons = new IconSource() {
+        @Override public Drawable get(Context c, String name) {
+            int id = c.getResources().getIdentifier(name, "drawable", c.getPackageName());
+            return id == 0 ? null : c.getResources().getDrawable(id, c.getTheme());
+        }
+    };
+    private Drawable nativeIcon(String name) {
+        try { return icons.get(activity, name); } catch (Throwable missing) { return null; }
+    }
 
     /** One avatar of the follow strip (spec 07). Live people are drawn first with a red ring. */
     public static final class StripPerson {
@@ -147,7 +173,10 @@ public final class FullscreenHud {
     private final FrameLayout root;
     private final View gradient;
     private final LinearLayout caption, musicRow, rail, topLeft, progressBox, strip, keyHint;
-    private final TextView name, desc, music, badge, liveLabel, likeIcon, likeCount, commentIcon, commentCount, favIcon, favCount;
+    private final TextView name, desc, music, badge, liveLabel, likeCount, commentCount, favCount;
+    private final RailGlyph likeIcon, commentIcon, favIcon;
+    private final FrameLayout disc;
+    private final View discCover;
     private final TextView onlyBadge, posText, durText, tip, burst, chip;
     private final FrameLayout avatarBox, ringFrame;
     private final View avatar;
@@ -155,7 +184,8 @@ public final class FullscreenHud {
     private final Bar bar;
     private final Map<String, String> glyphs = new HashMap<>();
 
-    private boolean released, visible = true, clean, expandedForced, hasFeed, stripShown, descCollapsed;
+    private boolean released, visible = true, clean, expandedForced, hasFeed, stripShown, descCollapsed, paused, spinning;
+    private float railLift;
     private Info shown;
     private String lastKey, onlyPerson;
     private long playedMs, lastTickMs, lastSession = Long.MIN_VALUE;
@@ -173,6 +203,14 @@ public final class FullscreenHud {
     private final Runnable tipTimeout = new Runnable() { @Override public void run() { TvStyle.exit(tip, 0, null); } };
     private final Runnable chipTimeout = new Runnable() { @Override public void run() { TvStyle.exit(chip, 0, null); } };
     private final Runnable stripTimeout = new Runnable() { @Override public void run() { hideStrip(true); } };
+    private final Runnable spin = new Runnable() {
+        @Override public void run() {
+            if (!spinning) return;
+            if (released || !disc.isShown()) { spinning = false; return; } // the next refresh restarts it
+            disc.setRotation((disc.getRotation() + SPIN_STEP) % 360f);
+            ui.postDelayed(this, SPIN_FRAME_MS);
+        }
+    };
 
     /** Builds the (still detached) view tree. The host adds {@link #view()} to its overlay itself. */
     public FullscreenHud(TvUi.Host host) {
@@ -231,15 +269,29 @@ public final class FullscreenHud {
         liveLabel.setBackground(TvStyle.round(c, TvStyle.BRAND, 8));
         liveLabel.setPadding(px(8), px(2), px(8), px(2));
         avatarBox.addView(liveLabel, TvStyle.frame(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
-        rail.addView(avatarBox, margins(new LinearLayout.LayoutParams(px(102), px(112)), 0, 0, 0, 25));
-        likeIcon = railIcon("favorite_border"); likeCount = railCount();
-        commentIcon = railIcon("chat_bubble_outline"); commentCount = railCount();
-        favIcon = railIcon("star_border"); favCount = railCount();
+        rail.addView(avatarBox, margins(new LinearLayout.LayoutParams(px(102), px(112)), 0, 0, 0, 18));
+        likeIcon = new RailGlyph(NATIVE_LIKE, NATIVE_LIKED, "favorite", "favorite", TvStyle.BRAND); likeCount = railCount();
+        commentIcon = new RailGlyph(NATIVE_COMMENT, null, "chat_bubble_outline", null, TvStyle.INK); commentCount = railCount();
+        favIcon = new RailGlyph(NATIVE_FAVORITE, NATIVE_FAVORITED, "star", "star", 0xffffc300); favCount = railCount();
         rail.addView(railItem(likeIcon, likeCount), new LinearLayout.LayoutParams(-2, -2));
-        rail.addView(railItem(commentIcon, commentCount), margins(new LinearLayout.LayoutParams(-2, -2), 0, 30, 0, 0));
-        rail.addView(railItem(favIcon, favCount), margins(new LinearLayout.LayoutParams(-2, -2), 0, 30, 0, 0));
-        FrameLayout.LayoutParams rp = TvStyle.frame(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL);
+        rail.addView(railItem(commentIcon, commentCount), margins(new LinearLayout.LayoutParams(-2, -2), 0, 20, 0, 0));
+        rail.addView(railItem(favIcon, favCount), margins(new LinearLayout.LayoutParams(-2, -2), 0, 20, 0, 0));
+        // Native music disc (FeedRightMusicCoverPresenter): vinyl with the music cover in the middle.
+        disc = new FrameLayout(c);
+        Drawable vinyl = nativeIcon(NATIVE_DISC);
+        if (vinyl == null) {
+            GradientDrawable plain = new GradientDrawable(); plain.setShape(GradientDrawable.OVAL);
+            plain.setGradientType(GradientDrawable.RADIAL_GRADIENT); plain.setGradientRadius(px(DISC) / 2f);
+            plain.setColors(new int[]{0xff3a3a40, 0xff111114}); vinyl = plain;
+        }
+        disc.setBackground(vinyl);
+        discCover = roundImage(c);
+        disc.addView(discCover, TvStyle.frame(px(DISC_COVER), px(DISC_COVER), Gravity.CENTER));
+        rail.addView(disc, margins(new LinearLayout.LayoutParams(px(DISC), px(DISC)), 0, 26, 0, 0));
+        // Bottom-right like the native column, inside the safe area; its foot lines up with the caption.
+        FrameLayout.LayoutParams rp = TvStyle.frame(-2, -2, Gravity.END | Gravity.BOTTOM);
         rp.rightMargin = px(TvStyle.SAFE_X) - px(9); // ring halo is outside the 84px avatar, like CSS box-shadow
+        rp.bottomMargin = px(RAIL_BOTTOM);
         root.addView(rail, rp);
 
         // ---- progress (spec .pausebar)
@@ -295,7 +347,7 @@ public final class FullscreenHud {
         keyHint.addView(hintIcon(c, "keyboard_return"), margins(new LinearLayout.LayoutParams(-2, -2), 32, 0, 0, 0));
         keyHint.addView(hintText(c, "换频道"), margins(new LinearLayout.LayoutParams(-2, -2), 8, 0, 0, 0));
         FrameLayout.LayoutParams kp = TvStyle.frame(-2, -2, Gravity.BOTTOM | Gravity.END);
-        kp.rightMargin = px(TvStyle.SAFE_X); kp.bottomMargin = px(72);
+        kp.rightMargin = px(TvStyle.SAFE_X) - px(9) + px(102) + px(36); kp.bottomMargin = px(72);
         root.addView(keyHint, kp);
 
         // ---- long-press hint (spec .tip)
@@ -345,6 +397,7 @@ public final class FullscreenHud {
             try { paused = QualityPolicy.isPaused(); } catch (Throwable ignored) { paused = false; }
             try { snap = QualityPolicy.playbackSnapshot(); } catch (Throwable ignored) { snap = null; }
         }
+        this.paused = paused;
         bind(info);
         updateCaption(info, paused, snap, now);
         updateProgress(paused, snap, now);
@@ -588,15 +641,16 @@ public final class FullscreenHud {
         if (!main()) { ui.post(new Runnable() { @Override public void run() { release(); } }); return; }
         if (released) return;
         released = true;
-        for (Runnable r : new Runnable[]{progressTimeout, keyHintTimeout, tipTimeout, chipTimeout, stripTimeout}) ui.removeCallbacks(r);
+        spinning = false;
+        for (Runnable r : new Runnable[]{progressTimeout, keyHintTimeout, tipTimeout, chipTimeout, stripTimeout, spin}) ui.removeCallbacks(r);
         try { if (observer != null && observer.isAlive()) observer.removeOnPreDrawListener(preDraw); } catch (Throwable ignored) {}
         observer = null;
         boolean paused = false;
         try { paused = QualityPolicy.isPaused(); } catch (Throwable ignored) {}
         for (Suppressed s : new ArrayList<>(suppressed.values())) s.restore(paused);
         suppressed.clear();
-        for (View v : new View[]{burst, chip, tip, keyHint, strip, desc}) v.animate().cancel();
-        try { HistoryImages.bind(avatar, "", 1, 1); } catch (Throwable ignored) {}
+        for (View v : new View[]{burst, chip, tip, keyHint, strip, desc, rail}) v.animate().cancel();
+        try { HistoryImages.bind(avatar, "", 1, 1); HistoryImages.bind(discCover, "", 1, 1); } catch (Throwable ignored) {}
         ViewParent parent = root.getParent();
         if (parent instanceof ViewGroup) { try { ((ViewGroup) parent).removeView(root); } catch (Throwable ignored) {} }
     }
@@ -694,7 +748,7 @@ public final class FullscreenHud {
     // ================================================================== native data
 
     private static final class Info {
-        String key = "", nick = "", avatarUrl = "", desc = "", music = "";
+        String key = "", nick = "", avatarUrl = "", desc = "", music = "", discUrl = "";
         int follow = -1; boolean hasAuthor, self, live, ad;
         long digg = -1, comment = -1, collect = -1;
         Boolean liked, favorited;
@@ -719,6 +773,9 @@ public final class FullscreenHud {
         Object m = call(aweme, "getMusic");
         String musicName = m == null ? "" : text(call(m, "getMusicName")).trim();
         info.music = !musicName.isEmpty() ? musicName : originalSound(info.nick);
+        // Disc centre = the music cover (native getCoverThumb), else the author's avatar.
+        info.discUrl = m == null ? "" : firstUrl(call(m, "getCoverThumb"));
+        if (info.discUrl.isEmpty()) info.discUrl = info.avatarUrl;
         Object stats = call(aweme, "getStatistics");
         if (stats != null) {
             info.digg = number(call(stats, "getDiggCount"));
@@ -829,13 +886,14 @@ public final class FullscreenHud {
             }
         }
 
-        boolean liked = Boolean.TRUE.equals(info.liked);
-        icon(likeIcon, liked ? "favorite" : "favorite_border", liked ? TvStyle.BRAND : TvStyle.INK);
+        likeIcon.set(Boolean.TRUE.equals(info.liked));
         setText(likeCount, info.digg < 0 ? "" : TvStyle.count(info.digg));
+        commentIcon.set(false);
         setText(commentCount, info.comment < 0 ? "" : TvStyle.count(info.comment));
-        boolean fav = Boolean.TRUE.equals(info.favorited);
-        icon(favIcon, fav ? "star" : "star_border", TvStyle.INK);
+        favIcon.set(Boolean.TRUE.equals(info.favorited));
         setText(favCount, info.collect < 0 ? "" : TvStyle.count(info.collect));
+        if (previous == null || !info.discUrl.equals(previous.discUrl)) HistoryImages.bind(discCover, info.discUrl, px(DISC_COVER), px(DISC_COVER));
+        discCover.setVisibility(info.discUrl.isEmpty() ? View.INVISIBLE : View.VISIBLE);
     }
 
     private void updateCaption(Info info, boolean paused, QualityPolicy.PlaybackSnapshot snap, long now) {
@@ -900,6 +958,8 @@ public final class FullscreenHud {
         boolean chrome = content && !clean;
         boolean progress = visible && hasFeed && progressMode != PROGRESS_HIDDEN;
         setVis(rail, chrome);
+        liftRail(progress);
+        updateSpin(chrome);
         setVis(caption, chrome && !progress); // the bottom progress bar takes the caption's band
         setVis(gradient, chrome || progress);
         setVis(progressBox, progress);
@@ -912,6 +972,30 @@ public final class FullscreenHud {
         if (lp.topMargin != top) { lp.topMargin = top; pauseBadge.setLayoutParams(lp); }
         setVis(topLeft, pausedBadge || only);
         if (progress && keyHint.getVisibility() == View.VISIBLE) { ui.removeCallbacks(keyHintTimeout); keyHint.animate().cancel(); keyHint.setVisibility(View.GONE); keyHint.setAlpha(1f); }
+    }
+
+    /** While the bottom progress bar shows, the column (its disc sits in that band) moves up above it. */
+    private void liftRail(boolean progress) {
+        float target = 0f;
+        if (progress) {
+            int band = progressBox.getHeight() > 0 ? progressBox.getHeight() : px(70);
+            target = -Math.max(0, px(64) + band + px(22) - px(RAIL_BOTTOM));
+        }
+        if (target == railLift) return;
+        railLift = target;
+        rail.animate().cancel();
+        if (rail.getVisibility() == View.VISIBLE && TvStyle.animationsEnabled() && root.isShown())
+            rail.animate().translationY(target).setDuration(TvStyle.IN_MS).setInterpolator(TvStyle.EASE).withEndAction(null).start();
+        else rail.setTranslationY(target);
+    }
+
+    /** The disc turns only while the column is on screen and the video plays (native behaviour). */
+    private void updateSpin(boolean chrome) {
+        boolean want = chrome && !paused && !released && TvStyle.animationsEnabled();
+        if (want == spinning) return;
+        spinning = want;
+        ui.removeCallbacks(spin);
+        if (want) ui.postDelayed(spin, SPIN_FRAME_MS);
     }
 
     private void hideStrip(boolean animate) {
@@ -979,24 +1063,62 @@ public final class FullscreenHud {
         return d;
     }
 
-    private TextView railIcon(String iconName) {
-        TextView v = TvStyle.icon(activity, iconName, 54, TvStyle.INK);
-        v.setShadowLayer(px(8), 0, px(3), 0x80000000);
-        v.setTag(iconName);
-        return v;
+    /**
+     * One rail glyph in its two states: the native drawables when the app has them (they carry their
+     * own soft shadow), otherwise the icon font with a drop shadow. Display only.
+     */
+    private final class RailGlyph {
+        final View view;
+        private final ImageView image;
+        private final TextView text;
+        private final Drawable off, on;
+        private final String fontOff, fontOn;
+        private final int onColor;
+        private int state = -1;
+
+        RailGlyph(String nativeOff, String nativeOn, String fontOff, String fontOn, int onColor) {
+            Drawable a = nativeIcon(nativeOff), b = nativeOn == null ? a : nativeIcon(nativeOn);
+            this.fontOff = fontOff; this.fontOn = fontOn == null ? fontOff : fontOn; this.onColor = onColor;
+            if (a != null && b != null) {
+                off = a; on = b; text = null;
+                image = new ImageView(activity);
+                image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                image.setFocusable(false);
+                image.setTag("rail-native");
+                image.setLayoutParams(new LinearLayout.LayoutParams(px(RAIL_ICON), px(RAIL_ICON)));
+                view = image;
+            } else {
+                off = null; on = null; image = null;
+                text = TvStyle.icon(activity, fontOff, 56, TvStyle.INK);
+                text.setShadowLayer(px(8), 0, px(3), 0x80000000);
+                text.setGravity(Gravity.CENTER);
+                text.setLayoutParams(new LinearLayout.LayoutParams(px(RAIL_ICON), px(RAIL_ICON)));
+                view = text;
+            }
+        }
+
+        void set(boolean active) {
+            int next = active ? 1 : 0;
+            if (next == state) return;
+            state = next;
+            if (image != null) { image.setImageDrawable(active ? on : off); return; }
+            String g = glyph(active ? fontOn : fontOff);
+            if (!g.contentEquals(text.getText())) text.setText(g);
+            text.setTextColor(active ? onColor : TvStyle.INK);
+        }
     }
 
     private TextView railCount() {
-        TextView v = shadow(TvStyle.text(activity, "", 24, TvStyle.INK, false));
+        TextView v = shadow(TvStyle.text(activity, "", 24, 0xe6ffffff, false));
         v.setSingleLine(true); v.setGravity(Gravity.CENTER_HORIZONTAL);
         return v;
     }
 
-    private LinearLayout railItem(TextView iconView, TextView count) {
+    private LinearLayout railItem(RailGlyph glyph, TextView count) {
         LinearLayout item = TvStyle.column(activity);
         item.setGravity(Gravity.CENTER_HORIZONTAL);
-        item.addView(iconView, new LinearLayout.LayoutParams(-2, -2));
-        item.addView(count, margins(new LinearLayout.LayoutParams(-2, -2), 0, 4, 0, 0));
+        item.addView(glyph.view);
+        item.addView(count, margins(new LinearLayout.LayoutParams(-2, -2), 0, 2, 0, 0));
         return item;
     }
 
@@ -1024,11 +1146,6 @@ public final class FullscreenHud {
     }
 
     private TextView shadow(TextView v) { v.setShadowLayer(px(6), 0, px(2), TEXT_SHADOW); return v; }
-
-    private void icon(TextView v, String iconName, int color) {
-        if (!iconName.equals(v.getTag())) { v.setText(glyph(iconName)); v.setTag(iconName); }
-        if (v.getCurrentTextColor() != color) v.setTextColor(color);
-    }
 
     private String glyph(String iconName) {
         String g = glyphs.get(iconName);
