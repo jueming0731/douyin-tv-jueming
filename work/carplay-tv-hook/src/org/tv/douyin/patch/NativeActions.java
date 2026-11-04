@@ -308,6 +308,7 @@ public final class NativeActions {
         java.lang.reflect.Method exit;
         try { exit = Class.forName("f.b.a.a.a.b.d").getMethod("a", android.app.Activity.class); }
         catch (Throwable unavailable) { return false; }
+        try { WatchHistory.flush(); } catch (Throwable ignored) { /* best effort */ }
         try { Class.forName("android.app.QueuedWork").getMethod("waitToFinish").invoke(null); }
         catch (Throwable unavailable) { /* writes are usually done long before; nothing else to do */ }
         try { exit.invoke(null, activity); return true; }
