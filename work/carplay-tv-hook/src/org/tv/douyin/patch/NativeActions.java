@@ -303,11 +303,31 @@ public final class NativeActions {
      * of the previous session's in-memory list. Pending SharedPreferences.apply() writes are flushed
      * first because the process ends synchronously. False when the native routine is unavailable.
      */
+    /**
+     * The native exit ends the process right after finish(), before CarPlayMainActivity.onDestroy can
+     * run ColdBootAwemeManager.c() (which saves the next start's first videos on a background
+     * thread). The file then keeps an older list, and every cold start replays the same, already
+     * watched videos (3-day cache). Run that same save task (c$c: the not-yet-watched part of the
+     * current feed) synchronously here, only when the native cache is enabled. Best effort.
+     */
+    static void saveColdBootCache() {
+        try {
+            Class<?> type = Class.forName("f.b.a.a.a.d.o.c");
+            Object manager = type.getField("h").get(null);
+            if (manager == null || !Boolean.TRUE.equals(type.getMethod("a").invoke(manager))) return;
+            Object task = Class.forName("f.b.a.a.a.d.o.c$c").getField("f").get(null);
+            task.getClass().getMethod("invoke", Object.class).invoke(task, manager);
+        } catch (Throwable unavailable) {
+            android.util.Log.w("CarplayTV", "cold boot cache save unavailable " + unavailable.getClass().getSimpleName());
+        }
+    }
+
     public static boolean exitApp(android.app.Activity activity) {
         if (activity == null || activity.isFinishing()) return false;
         java.lang.reflect.Method exit;
         try { exit = Class.forName("f.b.a.a.a.b.d").getMethod("a", android.app.Activity.class); }
         catch (Throwable unavailable) { return false; }
+        saveColdBootCache();
         try { WatchHistory.flush(); } catch (Throwable ignored) { /* best effort */ }
         try { Class.forName("android.app.QueuedWork").getMethod("waitToFinish").invoke(null); }
         catch (Throwable unavailable) { /* writes are usually done long before; nothing else to do */ }
