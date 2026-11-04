@@ -2,6 +2,7 @@ package org.tv.douyin.patch;
 
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.graphics.PorterDuff;
 import android.graphics.SurfaceTexture;
@@ -32,9 +33,11 @@ final class NativeExoSlot implements PlaybackHandoff.Player, TextureView.Surface
     final NativePlaybackSource source;
     final FrameLayout scene;
     final TextureView texture;
-    private final ImageView ambient, poster;
-    private Bitmap posterBitmap;
+    private final AmbientLayer ambient;
+    private boolean parked;
     private boolean ambientFromCover; // diagnostics: ambience came from the cover, not a frame
+    /** The texture transform reflects the real decoded geometry (never a default stretch). */
+    private boolean fitted;
     private long decorateAt;
     private static boolean coverCaptureUnsupported;
     private final Context context;
@@ -50,15 +53,15 @@ final class NativeExoSlot implements PlaybackHandoff.Player, TextureView.Surface
     private long heldPosition;
     NativeExoSlot(Context context, FrameLayout container, NativePlaybackSource source, PlaybackHandoff.Ticket ticket, Listener listener) {
         this.context=context;this.source=source;this.ticket=ticket;this.listener=listener;
-        scene=new FrameLayout(context);scene.setBackgroundColor(0xff101218);
-        ambient=new ImageView(context);ambient.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        ambient.setColorFilter(0xff666666,PorterDuff.Mode.MULTIPLY);
+        // The scene sits ABOVE the native page: an opaque side ambience with a hole where the video
+        // is (the native cover shows through it until our first frame lands on top), then the video.
+        scene=new FrameLayout(context);
+        ambient=new AmbientLayer(context);
         scene.addView(ambient,new FrameLayout.LayoutParams(-1,-1));
-        // The native cover, same geometry as the video (PlaybackLayout sizes both), under the
-        // texture: covers the gap until the first decoded frame lands exactly on top of it.
-        poster=new ImageView(context);poster.setScaleType(PlaybackLayout.isCrop(context)?ImageView.ScaleType.CENTER_CROP:ImageView.ScaleType.FIT_CENTER);
-        scene.addView(poster,new FrameLayout.LayoutParams(-1,-1));
         texture=new TextureView(context);texture.setOpaque(false);texture.setSurfaceTextureListener(this);
+        // Until the decoded size is known the buffer is drawn at zero size: a frame can latch (the
+        // view is still drawn) but can never be seen stretched to the full page.
+        Matrix none=new Matrix();none.setScale(0f,0f);texture.setTransform(none);
         scene.addView(texture,new FrameLayout.LayoutParams(-1,-1));
         // VISIBLE and attached behind current scene, not GONE/alpha-zero. Some devices may still
         // suppress occluded updates: no fake READY; bounded timeout selects serial playback.
@@ -75,7 +78,7 @@ final class NativeExoSlot implements PlaybackHandoff.Player, TextureView.Surface
             source.requireCurrent();
             player.prepare(context,source,output,new NativeExoEngine.Events(){
                 public void size(int w,int h){if(!closed){videoWidth=w;videoHeight=h;fit();freezeIfReady();}}
-                public void frame(){if(!closed){trace("rendering_start");gate.decoded();freezeIfReady();dropPosterLater();}}
+                public void frame(){if(!closed){trace("rendering_start");gate.decoded();freezeIfReady();}}
                 public void prepared(){if(!closed){trace("prepared_not_frame");prepared=true;player.setVolume(0,0);if(ticket==null)player.start();freezeIfReady();}}
                 public void error(int code){trace("error_"+code);failure();}
                 public void ended(){if(!closed&&promoted)ui.post(()->{if(!closed)listener.completed(NativeExoSlot.this);});}
@@ -123,49 +126,41 @@ final class NativeExoSlot implements PlaybackHandoff.Player, TextureView.Surface
     /** Blurred, stretched, darkened (colour filter) side ambience; set at once, never faded in. */
     private void setAmbient(Bitmap tiny) {
         CoverBackdrop.blur(tiny,2,2);
-        android.graphics.drawable.BitmapDrawable soft=new android.graphics.drawable.BitmapDrawable(context.getResources(),tiny);
-        soft.setFilterBitmap(true);
-        ambient.setImageDrawable(soft);background=tiny;
+        ambient.setBitmap(tiny);background=tiny;
     }
     /**
-     * Precomputes the side ambience and, when this slot may be seen before its first decoded frame,
-     * the poster, both from the native cover the page already displays (no network, no decode).
-     * Called from the host's pre-draw pass, so they exist before the scene is ever shown and nothing
-     * pops in later. Returns whether a poster is ready. Failed attempts retry at most every 100ms.
+     * Precomputes the side ambience from the native cover the page already displays (no network,
+     * no decode), from the host's pre-draw pass, so it exists before the scene is ever seen and
+     * never pops in later. An ambience already shown (e.g. from a held first frame) is never
+     * swapped. Failed attempts (cover not loaded yet) retry at most every 100ms.
      */
-    boolean decorate(View cover,boolean posterNeeded) {
-        if(closed||coverCaptureUnsupported||!(cover instanceof ImageView))return posterBitmap!=null;
-        // An ambience already on screen (e.g. from a held first frame) is never swapped mid-slide.
-        boolean needAmbient=background==null,needPoster=posterNeeded&&posterBitmap==null&&!gate.ready();
-        if(!needAmbient&&!needPoster)return posterBitmap!=null;
+    void decorate(View cover) {
+        if(closed||coverCaptureUnsupported||background!=null||!(cover instanceof ImageView))return;
         long now=android.os.SystemClock.uptimeMillis();
-        if(now-decorateAt<100)return posterBitmap!=null;
+        if(now-decorateAt<100)return;
         decorateAt=now;
-        ImageView image=(ImageView)cover;
         try {
-            // The tiny capture doubles as the "cover loaded" probe before any full-size allocation.
-            Bitmap tiny=CoverBackdrop.capture(image,32,18,Bitmap.Config.ARGB_8888);
-            if(tiny==null)return posterBitmap!=null;
-            if(needAmbient){setAmbient(tiny);ambientFromCover=true;trace("ambient_from_cover");}
-            if(needPoster){
-                int w=image.getWidth(),h=image.getHeight();
-                if(w>0&&h>0){
-                    float s=Math.min(1f,1920f/Math.max(w,h));
-                    Bitmap p=CoverBackdrop.capture(image,Math.max(1,Math.round(w*s)),Math.max(1,Math.round(h*s)),Bitmap.Config.RGB_565);
-                    if(p!=null){posterBitmap=p;poster.setImageBitmap(p);poster.setVisibility(View.VISIBLE);trace("poster_from_cover");}
-                }
-            }
+            Bitmap tiny=CoverBackdrop.capture((ImageView)cover,32,18,Bitmap.Config.ARGB_8888);
+            if(tiny!=null){setAmbient(tiny);ambientFromCover=true;trace("ambient_from_cover");}
         } catch(Throwable softwareOnly) { coverCaptureUnsupported=true;trace("cover_capture_unsupported"); }
-        return posterBitmap!=null;
     }
-    /** A decoded frame exists on the texture. */
-    boolean hasFrame() { return !closed&&gate.ready(); }
-    /** The texture shows real frames now; drop the poster once they are surely on screen. */
-    private boolean posterDropScheduled;
-    private void dropPosterLater() {
-        if(posterDropScheduled)return;posterDropScheduled=true;
-        ui.postDelayed(()->{if(!closed){poster.setImageDrawable(null);poster.setVisibility(View.GONE);posterBitmap=null;}},400);
+    /**
+     * A prewarming slot whose page is not laid out sits under the foreground at y=0: still drawn
+     * (its TextureView must latch the first frame) but invisible, so nothing of it can show through
+     * the foreground's hole. Never used for the foreground itself.
+     */
+    void park(boolean value) {
+        if(closed||parked==value)return;
+        parked=value;
+        ambient.setVisibility(value?View.INVISIBLE:View.VISIBLE);
+        if(value){Matrix none=new Matrix();none.setScale(0f,0f);texture.setTransform(none);}
+        else if(fitted)fit();
     }
+    /** Where the native cover is on the page (page coordinates); the hole until the real video
+     * geometry is known. Null: unknown (the scene then stays transparent before its first frame). */
+    void coverHole(android.graphics.Rect cover) { ambient.setCover(cover); }
+    /** The video can really be seen: real geometry applied and a decoded frame latched. */
+    boolean hasFrame() { return !closed&&fitted&&gate.ready(); }
     @Override public boolean retainsFrame(long frame) {
         try {source.requireCurrent();return !closed&&!failed&&prepared&&pausedAtFrame&&gate.ready()&&gate.frame()==frame&&output!=null&&output.isValid()
                 &&texture.isAvailable()&&texture.getSurfaceTexture().getTimestamp()==gate.timestamp()
@@ -201,7 +196,7 @@ final class NativeExoSlot implements PlaybackHandoff.Player, TextureView.Surface
     private void finalRelease() {
         try{if(player!=null){player.release();player=null;}}catch(RuntimeException failure){player=null;}
         if(output!=null){output.release();output=null;}
-        ambient.setImageDrawable(null);poster.setImageDrawable(null);posterBitmap=null;
+        ambient.setBitmap(null);
         if(scene.getParent() instanceof FrameLayout)((FrameLayout)scene.getParent()).removeView(scene);
         // Let GC reclaim the tiny bitmap: RenderThread may still hold the previous display list.
         background=null;
@@ -214,7 +209,6 @@ final class NativeExoSlot implements PlaybackHandoff.Player, TextureView.Surface
     private boolean fittedCrop;
     /** Re-applies the user's "完整画面 / 铺满裁切" preference without touching the decoder. */
     void refit() { if(!closed&&PlaybackLayout.isCrop(context)!=fittedCrop)fit(); }
-    private void fitPoster() { poster.setScaleType(fittedCrop?ImageView.ScaleType.CENTER_CROP:ImageView.ScaleType.FIT_CENTER); }
     int videoWidth() { return videoWidth; }
     int videoHeight() { return videoHeight; }
     long duration() { try{return player==null||closed?0:player.getDuration();}catch(RuntimeException error){return 0;} }
@@ -226,7 +220,42 @@ final class NativeExoSlot implements PlaybackHandoff.Player, TextureView.Surface
         int w=texture.getWidth(),h=texture.getHeight();if(w<=0||h<=0||videoWidth<=0||videoHeight<=0)return;
         fittedCrop=PlaybackLayout.isCrop(context);
         float scale=fittedCrop?Math.max(w/(float)videoWidth,h/(float)videoHeight):Math.min(w/(float)videoWidth,h/(float)videoHeight);
-        Matrix matrix=new Matrix();matrix.setScale(videoWidth*scale/w,videoHeight*scale/h,w/2f,h/2f);texture.setTransform(matrix);
-        fitPoster();
+        Matrix matrix=new Matrix();matrix.setScale(videoWidth*scale/w,videoHeight*scale/h,w/2f,h/2f);
+        if(parked){Matrix none=new Matrix();none.setScale(0f,0f);texture.setTransform(none);}else texture.setTransform(matrix);
+        float vw=videoWidth*scale,vh=videoHeight*scale;
+        ambient.setVideo((w-vw)/2f,(h-vh)/2f,(w+vw)/2f,(h+vh)/2f);
+        fitted=true;
+    }
+
+    /**
+     * Opaque side ambience (blurred cover, darkened; dark fill until it exists) with a hole: the
+     * video rectangle once the decoded geometry is known, otherwise the native cover's rectangle.
+     * Before either is known it draws nothing, so the native page (cover) stays visible. The hole is
+     * inset by a pixel so the video always overlaps the ambience edge (no seam).
+     */
+    private static final class AmbientLayer extends View {
+        private final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG|android.graphics.Paint.DITHER_FLAG);
+        private final android.graphics.Rect src=new android.graphics.Rect();
+        private final android.graphics.RectF video=new android.graphics.RectF(),cover=new android.graphics.RectF(),hole=new android.graphics.RectF();
+        private Bitmap bitmap;private boolean hasVideo,hasCover;
+        AmbientLayer(Context c){super(c);paint.setColorFilter(new android.graphics.PorterDuffColorFilter(0xff666666,PorterDuff.Mode.MULTIPLY));setWillNotDraw(false);}
+        void setBitmap(Bitmap b){bitmap=b;invalidate();}
+        void setVideo(float l,float t,float r,float b){if(!hasVideo||video.left!=l||video.top!=t||video.right!=r||video.bottom!=b){video.set(l,t,r,b);hasVideo=true;invalidate();}}
+        void setCover(android.graphics.Rect r){
+            if(r==null){if(hasCover){hasCover=false;invalidate();}return;}
+            if(!hasCover||cover.left!=r.left||cover.top!=r.top||cover.right!=r.right||cover.bottom!=r.bottom){cover.set(r);hasCover=true;invalidate();}
+        }
+        @Override protected void onDraw(Canvas canvas){
+            if(!hasVideo&&!hasCover)return;
+            hole.set(hasVideo?video:cover);hole.inset(1,1);
+            int w=getWidth(),h=getHeight(),save=canvas.save();
+            if(android.os.Build.VERSION.SDK_INT>=26)canvas.clipOutRect(hole);else canvas.clipRect(hole,android.graphics.Region.Op.DIFFERENCE);
+            if(bitmap!=null&&!bitmap.isRecycled()){
+                int bw=bitmap.getWidth(),bh=bitmap.getHeight();float scale=Math.max(w/(float)bw,h/(float)bh);
+                int cw=Math.round(w/scale),ch=Math.round(h/scale);src.set((bw-cw)/2,(bh-ch)/2,(bw+cw)/2,(bh+ch)/2);
+                canvas.drawBitmap(bitmap,src,new android.graphics.Rect(0,0,w,h),paint);
+            } else canvas.drawColor(0xff101218);
+            canvas.restoreToCount(save);
+        }
     }
 }

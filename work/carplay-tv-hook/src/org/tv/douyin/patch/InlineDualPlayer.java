@@ -20,6 +20,7 @@ import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Method;
 import java.util.*;
 import org.tv.douyin.patch.PlaybackHandoff.*;
 
@@ -690,7 +691,9 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
 
     // ---------------------------------------------------------------- views
 
-    /** Our container sits at index 0 of the pager's FrameLayout parent, i.e. behind the pages. */
+    /** Our container sits directly ABOVE the pager in its FrameLayout parent: each slot scene covers
+     * its native page completely (only the native cover shows through the video hole until our first
+     * frame), so no native view of a page we play can ever be seen in front of our video. */
     private boolean attach(View feed) {
         if (feed == null || !(feed.getParent() instanceof FrameLayout)) return false;
         if (container != null && pager.get() == feed && container.getParent() == feed.getParent()) return true;
@@ -698,10 +701,9 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         FrameLayout parent = (FrameLayout) feed.getParent();
         container = new FrameLayout(activity);
         container.setTag("tv-inline-dual");
-        container.setBackgroundColor(0xff000000);
         container.setClickable(false); container.setFocusable(false);
         container.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        parent.addView(container, 0, new FrameLayout.LayoutParams(-1, -1));
+        parent.addView(container, parent.indexOfChild(feed) + 1, new FrameLayout.LayoutParams(-1, -1));
         pager = new WeakReference<>(feed);
         installGuard(feed);
         return true;
@@ -720,6 +722,15 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
         if (owner != null && frameGuard != null && owner.getViewTreeObserver().isAlive()) owner.getViewTreeObserver().removeOnPreDrawListener(frameGuard);
         frameGuard = null; guardOwner = new WeakReference<>(null);
     }
+    /**
+     * Before every frame while attached. Each slot scene (above the pager) follows its page's actual
+     * position, so the outgoing video slides out playing and a held first frame slides in. The scene
+     * is an opaque ambience with a hole: the native cover shows through it at exactly the video's
+     * geometry (PlaybackLayout sizes cover and video alike) until our first frame is drawn on top of
+     * it in the same place — no gap, stretch or flash, and nothing else of the native page shows.
+     * Native media views that would only ever show stale or decorative pixels through that hole (the
+     * page TextureView and the ambient blur cover m0) are transparent on every video page.
+     */
     private void layoutFrame() {
         View feed = pager.get(); if (closed || feed == null || container == null) return;
         HashSet<View> wanted = new HashSet<>();
@@ -727,40 +738,61 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
             if (slot.released()) continue;
             View page = null; Object holder = null;
             try { holder = holder(feed, slot.source.aweme); Object item = holder == null ? null : field(holder, "R"); page = item instanceof View ? (View) item : null; } catch (Exception ignored) {}
-            // A page not laid out yet keeps its video directly BEHIND the foreground (still drawn,
-            // so its TextureView latches the first frame); off-screen views are never drawn.
-            float y = page == null || page.getParent() == null ? 0 : page.getTop() + page.getTranslationY();
-            if (slot != foreground && page == null && foreground != null && foreground.scene.getParent() == container
+            boolean laidOut = page != null && page.getParent() != null;
+            float y = laidOut ? page.getTop() + page.getTranslationY() : 0;
+            if (slot != foreground && !laidOut && foreground != null && foreground.scene.getParent() == container
                     && container.indexOfChild(slot.scene) > container.indexOfChild(foreground.scene)) foreground.scene.bringToFront();
             if (slot.scene.getTranslationY() != y) slot.scene.setTranslationY(y);
-            // Side ambience (always) and poster (when this page may be seen before our first frame)
-            // are drawn from the native cover in advance, so the scene never shows a black gap and
-            // nothing fades or pops in when it becomes visible.
-            boolean onScreen = page != null && page.getParent() != null && Math.abs(y) < feed.getHeight();
-            boolean poster = false;
-            if (holder != null) try {
-                Object nativeCover = field(holder, "mCoverView");
-                poster = slot.decorate(nativeCover instanceof View ? (View) nativeCover : null, (slot == foreground || onScreen) && !slot.hasFrame());
-            } catch (Exception ignored) {}
-            // A page sliding in before its first frame shows our poster + ambience (identical to the
-            // native cover) rather than the native cover over its gradient, so the handoff is invisible.
-            boolean shows = slot == foreground || slot.holdingFrame() || (onScreen && poster);
-            if (holder != null && shows) try {
-                Object texture = field(holder, "t"), cover = field(holder, "mCoverView");
-                if (texture instanceof View) wanted.add((View) texture);
-                if (cover instanceof View) wanted.add((View) cover);
-                View blur = blurCover(page);
-                if (blur != null) wanted.add(blur);
-                if (page != null && page.getBackground() != null) clearBackground(page);
+            // Not laid out: drawn (latches its first frame) but invisible under the foreground.
+            slot.park(slot != foreground && !laidOut);
+            if (holder == null) { slot.coverHole(null); continue; }
+            try {
+                Object cover = field(holder, "mCoverView");
+                slot.decorate(cover instanceof View ? (View) cover : null);
+                slot.coverHole(laidOut && cover instanceof View ? rectIn((View) cover, page) : null);
             } catch (Exception ignored) {}
         }
-        if (!wanted.isEmpty()) { clearBackground(feed); if (feed instanceof ViewGroup) clearBackground(((ViewGroup) feed).getChildAt(0)); }
+        if (feed instanceof ViewGroup && ((ViewGroup) feed).getChildAt(0) instanceof ViewGroup) {
+            ViewGroup pages = (ViewGroup) ((ViewGroup) feed).getChildAt(0);
+            for (int i = 0; i < pages.getChildCount(); i++) {
+                View page = pages.getChildAt(i);
+                try {
+                    Object holder = childHolder(pages, page);
+                    if (holder == null || field(holder, "mCoverView") == null) continue; // not a video page
+                    Object texture = field(holder, "t");
+                    if (texture instanceof View) wanted.add((View) texture);
+                    View blur = blurCover(page);
+                    if (blur != null) wanted.add(blur);
+                } catch (Exception ignored) {}
+            }
+        }
         for (Iterator<Map.Entry<View, Float>> i = veiled.entrySet().iterator(); i.hasNext();) {
             Map.Entry<View, Float> e = i.next();
             if (!wanted.contains(e.getKey())) { e.getKey().setAlpha(e.getValue()); i.remove(); }
         }
         for (View v : wanted) { if (!veiled.containsKey(v)) veiled.put(v, v.getAlpha() == 0f ? 1f : v.getAlpha()); if (v.getAlpha() != 0f) v.setAlpha(0f); }
         handOverIfSettled();
+    }
+    /** {@code view}'s bounds in {@code page} coordinates (layout positions, no transforms); null if
+     * not a laid-out descendant. */
+    private static android.graphics.Rect rectIn(View view, View page) {
+        if (view.getWidth() <= 0 || view.getHeight() <= 0 || view.getVisibility() == View.GONE) return null;
+        int x = 0, y = 0;
+        View v = view;
+        while (v != page) {
+            x += v.getLeft(); y += v.getTop();
+            ViewParent p = v.getParent();
+            if (!(p instanceof View)) return null;
+            v = (View) p;
+            if (v != page) { x -= v.getScrollX(); y -= v.getScrollY(); }
+        }
+        return new android.graphics.Rect(x, y, x + view.getWidth(), y + view.getHeight());
+    }
+    private static Method childHolderMethod;
+    private static Object childHolder(ViewGroup recycler, View child) throws Exception {
+        Method m = childHolderMethod;
+        if (m == null || m.getDeclaringClass() != recycler.getClass() && !m.getDeclaringClass().isInstance(recycler)) { m = recycler.getClass().getMethod("getChildViewHolder", View.class); childHolderMethod = m; }
+        return m.invoke(recycler, child);
     }
     /** The page's native ambient blur view (cached per recycled page view), or null. */
     private View blurCover(View page) {

@@ -1,8 +1,8 @@
 package org.tv.douyin.qa;
 import java.nio.charset.StandardCharsets;import java.nio.file.*;import org.junit.Test;import static org.junit.Assert.*;
 /**
- * The dual player draws BEHIND the native pager, so every opaque native view of a presented page
- * must be veiled. Regression: the ambient blur cover "m0" (FeedGroundBlurCoverPresenter, videos
+ * The dual player's scenes sit ABOVE the native pager and cover each page they play; the native
+ * cover shows only through the video hole until our first frame. Regression: the ambient blur cover "m0" (FeedGroundBlurCoverPresenter, videos
  * narrower than the page) stayed visible and covered the whole frame — audio only, stale blurred
  * cover across auto-advance. Source contract only; not observed on a TV.
  */
@@ -20,14 +20,21 @@ public class DualPlayerOcclusionSourceContractTest {
   assertTrue(presenter.contains("FeedGroundBlurCoverPresenter")&&presenter.contains("const v0, 0x7f0a0217"));
   String player=read("../carplay-tv-hook/src/org/tv/douyin/patch/InlineDualPlayer.java");
   assertTrue(player.contains("NATIVE_BLUR_COVER = 0x7f0a0217"));
-  int frame=player.indexOf("private void layoutFrame()"),end=player.indexOf("private void clearBackground",frame);
+  int attach=player.indexOf("private boolean attach(View feed)");String attachBody=player.substring(attach,player.indexOf("installGuard(feed);",attach));
+  assertTrue("our layer sits ABOVE the pager and is itself transparent",attachBody.contains("parent.indexOfChild(feed) + 1")&&!attachBody.contains("setBackgroundColor"));
+  int frame=player.indexOf("private void layoutFrame()"),end=player.indexOf("private static android.graphics.Rect rectIn",frame);
   String body=player.substring(frame,end);
-  assertTrue("presented pages veil texture, cover and the ambient blur cover",body.contains("field(holder, \"t\")")&&body.contains("\"mCoverView\"")&&body.contains("blurCover(page)"));
-  int decorate=body.indexOf("slot.decorate("),shows=body.indexOf("boolean shows");
-  assertTrue("ambience/poster are prepared from the native cover before the page is veiled",decorate>0&&decorate<shows);
-  assertTrue("a page sliding in shows our poster instead of the native cover",body.contains("(onScreen && poster)"));
+  assertTrue("every video page: native texture and ambient blur cover are veiled",body.contains("childHolder(pages, page)")&&body.contains("field(holder, \"t\")")&&body.contains("blurCover(page)"));
+  assertTrue("the hole follows the native cover until the real geometry is known",body.contains("slot.coverHole(")&&body.contains("rectIn((View) cover, page)"));
+  assertTrue("a prewarm scene without a laid-out page is parked, never the foreground",body.contains("slot.park(slot != foreground && !laidOut)"));
+  assertFalse("no per-view veil of the cover any more: the scene covers the page",body.contains("wanted.add((View) cover)"));
+  int decorate=body.indexOf("slot.decorate("),hole=body.indexOf("slot.coverHole(laidOut");
+  assertTrue("side ambience is prepared from the native cover before the hole is shown",decorate>0&&decorate<hole);
   String slot=read("../carplay-tv-hook/src/org/tv/douyin/patch/NativeExoSlot.java");
+  assertTrue("no frame is ever drawn before the real geometry: zero-size transform until fit()",slot.contains("none.setScale(0f,0f)")&&slot.contains("fitted=true"));
+  assertTrue("ambience is an opaque layer with the video hole; nothing drawn before any geometry",slot.contains("class AmbientLayer")&&slot.contains("if(!hasVideo&&!hasCover)return;")&&slot.contains("clipOutRect(hole)"));
+  assertFalse("the scene itself has no opaque background behind the hole",slot.contains("scene.setBackgroundColor"));
   assertFalse("the side ambience is set at once, never faded in",slot.contains("ambient.animate()")||slot.contains("ambient.setAlpha(0"));
-  assertTrue("an ambience already shown is never swapped",slot.contains("needAmbient=background==null"));
+  assertFalse("no separate poster that could disagree with the video geometry",slot.contains("poster"));
  }
 }
