@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Outline;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
@@ -47,15 +48,16 @@ import java.util.WeakHashMap;
  * <p>What it draws, all inside the 96×54 safe area at 1920×1080 design pixels:
  * <ul>
  * <li>right rail, the native item's own column (layout 0x7f0d0067 b-c) scaled for the TV and moved
- * inside the safe area: right 96, vertically centred (lifted only if it would touch the progress bar
- * while that shows), 84px author avatar with a 4px white ring and a red "+" badge (not followed) or a white
+ * inside the safe area: right 96, its foot on the native item's own disc/column (bottom 72 until a
+ * native item is laid out; lifted above the progress bar while that shows), 84px author avatar with a 4px white ring and a red "+" badge (not followed) or a white
  * check badge (followed), or a red ring and "直播中" when live; then like / comment / favourite drawn
  * with the native drawables (heart 0x7f0801a3, red 0x7f0801a2 when liked; bubble 0x7f0801a0; star
  * 0x7f0801a8, gold 0x7f08019f when favourited; FeedRightLikePresenter etc.), counts below, and the
  * native music disc (vinyl 0x7f0801b5 with the music cover, FeedRightMusicCoverPresenter) turning
  * while playing. The native "更多" (share 0x7f0d0071) is deliberately not drawn. Without the native
  * drawables (previews, tests) the icon font stands in.</li>
- * <li>bottom-left caption (left 96, bottom 72, 760 wide): "@nickname" 34 bold, description 28 (max 2
+ * <li>bottom-left caption (760 wide, left edge and foot on the native caption block's; left 96 /
+ * bottom 72 until one is laid out): "@nickname" 34 bold, description 28 (max 2
  * lines; fades to one line 3 s after playback of a new item starts, back to 2 lines while paused or
  * {@link #setExpanded(boolean) expanded}), music note icon + music 24; plus a 380px bottom gradient.</li>
  * <li>pause badge top-left and the thick progress bar with big mm:ss times at the bottom (02).</li>
@@ -327,9 +329,11 @@ public final class FullscreenHud {
         discCover = roundImage(c);
         disc.addView(discCover, TvStyle.frame(px(DISC_COVER), px(DISC_COVER), Gravity.CENTER));
         rail.addView(disc, margins(new LinearLayout.LayoutParams(px(DISC), px(DISC)), 0, 26, 0, 0));
-        // Right edge of the safe area, vertically centred.
-        FrameLayout.LayoutParams rp = TvStyle.frame(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL);
+        // Bottom-anchored where the native item puts its own column (alignToNative moves it onto the
+        // native disc's bottom each refresh); this default is used until a native item is laid out.
+        FrameLayout.LayoutParams rp = TvStyle.frame(-2, -2, Gravity.END | Gravity.BOTTOM);
         rp.rightMargin = px(TvStyle.SAFE_X) - px(9); // ring halo is outside the 84px avatar, like CSS box-shadow
+        rp.bottomMargin = px(72);
         root.addView(rail, rp);
 
         // ---- progress (spec .pausebar)
@@ -386,7 +390,7 @@ public final class FullscreenHud {
         keyHint.addView(hintIcon(c, "keyboard_return"), margins(new LinearLayout.LayoutParams(-2, -2), 32, 0, 0, 0));
         keyHint.addView(hintText(c, "换频道"), margins(new LinearLayout.LayoutParams(-2, -2), 8, 0, 0, 0));
         FrameLayout.LayoutParams kp = TvStyle.frame(-2, -2, Gravity.BOTTOM | Gravity.END);
-        kp.rightMargin = px(TvStyle.SAFE_X); kp.bottomMargin = px(72);
+        kp.rightMargin = px(TvStyle.SAFE_X) - px(9) + px(102) + px(36); kp.bottomMargin = px(72); // left of the rail
         root.addView(keyHint, kp);
 
         // ---- long-press hint (spec .tip)
@@ -438,6 +442,7 @@ public final class FullscreenHud {
         }
         this.paused = paused;
         bind(info);
+        if (pager != null && info != null) alignToNative(pager);
         updateCaption(info, paused, snap, now);
         updateProgress(paused, snap, now);
         applyVisibility();
@@ -1061,6 +1066,50 @@ public final class FullscreenHud {
         if (lp.topMargin != top) { lp.topMargin = top; pauseBadge.setLayoutParams(lp); }
         setVis(topLeft, pausedBadge || only);
         if (progress && keyHint.getVisibility() == View.VISIBLE) { ui.removeCallbacks(keyHintTimeout); keyHint.animate().cancel(); keyHint.setVisibility(View.GONE); keyHint.setAlpha(1f); }
+    }
+
+    /** Native item views our column and caption stand in for (layout 0x7f0d0067, still laid out under alpha 0). */
+    static final int NATIVE_COLUMN = 0x7f0a127c, NATIVE_DISC_VIEW = 0x7f0a0f0f, NATIVE_CAPTION = 0x7f0a0189, NATIVE_CAPTION_EXTRA = 0x7f0a0239, NATIVE_MUSIC = 0x7f0a023e;
+
+    /**
+     * Puts our right column and caption where the native item has its own: the column's foot on the
+     * native disc's bottom (or the native column's when there is no disc), the caption's left edge and
+     * foot on the native caption block's. Read from the current item's own layout (relative to the
+     * item, not its slide offset) so a page that is moving never makes them jump. No native layout yet:
+     * the bottom-anchored defaults stay.
+     */
+    private void alignToNative(View pager) {
+        Object holder = currentHolder(pager);
+        Object item = holder == null ? null : field(holder, "itemView");
+        if (!(item instanceof ViewGroup) || root.getHeight() <= 0) return;
+        ViewGroup page = (ViewGroup) item;
+        if (page.getHeight() <= 0) return;
+        int[] at = new int[2], self = new int[2];
+        pager.getLocationInWindow(at); root.getLocationInWindow(self);
+        int top = at[1] - self[1], left = at[0] - self[0];
+        Rect disc = nativeRect(page, NATIVE_DISC_VIEW), column = disc != null ? disc : nativeRect(page, NATIVE_COLUMN);
+        if (column != null) {
+            int bottom = Math.max(0, root.getHeight() - (top + column.bottom));
+            FrameLayout.LayoutParams rp = (FrameLayout.LayoutParams) rail.getLayoutParams();
+            if (Math.abs(rp.bottomMargin - bottom) > 2) { rp.bottomMargin = bottom; rail.setLayoutParams(rp); }
+        }
+        Rect text = nativeRect(page, NATIVE_CAPTION);
+        if (text != null) {
+            int foot = text.bottom;
+            for (int id : new int[]{NATIVE_CAPTION_EXTRA, NATIVE_MUSIC}) { Rect r = nativeRect(page, id); if (r != null) foot = Math.max(foot, r.bottom); }
+            int bottom = Math.max(0, root.getHeight() - (top + foot)), start = Math.max(0, left + text.left);
+            FrameLayout.LayoutParams cp = (FrameLayout.LayoutParams) caption.getLayoutParams();
+            if (Math.abs(cp.bottomMargin - bottom) > 2 || Math.abs(cp.leftMargin - start) > 2) { cp.bottomMargin = bottom; cp.leftMargin = start; caption.setLayoutParams(cp); }
+        }
+    }
+
+    /** Bounds of a laid-out, visible native view inside {@code page} (page coordinates), or null. */
+    private static Rect nativeRect(ViewGroup page, int id) {
+        View v = page.findViewById(id);
+        if (v == null || v.getVisibility() != View.VISIBLE || v.getWidth() <= 0 || v.getHeight() <= 0) return null;
+        Rect r = new Rect(0, 0, v.getWidth(), v.getHeight());
+        try { page.offsetDescendantRectToMyCoords(v, r); } catch (IllegalArgumentException notInPage) { return null; }
+        return r;
     }
 
     /** While the bottom progress bar shows, the centred column moves up only if its foot would touch it. */

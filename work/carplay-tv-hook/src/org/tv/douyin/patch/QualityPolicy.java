@@ -111,11 +111,10 @@ public final class QualityPolicy {
             String fps=frameRate<=0?"— fps":Math.abs(frameRate-Math.round(frameRate))<0.01f?Math.round(frameRate)+" fps":String.format(Locale.ROOT,"%.2f fps",frameRate);
             return size+" · "+bits+" · "+fps;
         }
-        /** "H.265 · 补源 · 掉帧 3": codec, source origin, dropped frames when any. */
+        /** "H.265 · 掉帧 3": codec, and dropped frames when any. */
         public String secondary(){
             StringBuilder b=new StringBuilder();
             if(codec!=null)b.append(codec);
-            if(origin!=null){if(b.length()>0)b.append(" · ");b.append(origin);}
             if(dropped>0){if(b.length()>0)b.append(" · ");b.append("掉帧 ").append(dropped);}
             return b.toString();
         }

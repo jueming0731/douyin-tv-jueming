@@ -36,6 +36,18 @@ public class V5GalleryPreviewTest {
  private void settle(){ShadowLooper.shadowMainLooper().idleFor(Duration.ofMillis(600));layout();ShadowLooper.shadowMainLooper().idleFor(Duration.ofMillis(300));layout();}
  private void show(TvUi.Layer layer,String file)throws Exception{host.open(layer);settle();save(file);host.close(layer);settle();}
 
+ /** Search results below the fold are measured at their real height, so focus moving into them can scroll there. */
+ @Test public void searchResultRowsBelowTheFoldKeepTheirHeight()throws Exception{
+  SearchPage page=new SearchPage(host);host.open(page);settle();
+  java.lang.reflect.Field g=SearchPage.class.getDeclaredField("grid");g.setAccessible(true);LinearLayout grid=(LinearLayout)g.get(page);
+  java.lang.reflect.Field vf=SearchPage.class.getDeclaredField("viewport");vf.setAccessible(true);View viewport=(View)vf.get(page);
+  View last=null;for(int i=0;i<8;i++){last=new View(app);grid.addView(last,new LinearLayout.LayoutParams(-1,300));}
+  layout();
+  assertTrue("the grid is taller than its viewport ("+grid.getHeight()+" vs "+viewport.getHeight()+")",grid.getHeight()>viewport.getHeight());
+  assertEquals("a row eight screens down still has its height",300,last.getHeight());
+  host.close(page);settle();
+ }
+
  @Test public void renderFullPages()throws Exception{
   show(new SettingsPage(host),"v5-settings.png");
   show(new SearchPage(host),"v5-search.png");

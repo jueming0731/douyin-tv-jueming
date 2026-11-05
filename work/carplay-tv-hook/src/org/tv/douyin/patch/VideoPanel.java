@@ -88,7 +88,7 @@ public final class VideoPanel implements TvUi.Layer {
     }
 
     /** Sub-view keys for {@link #startIn(String)}. */
-    public static final String MAIN = "main", COMMENTS = "comments", QUALITY = "quality", PLAYBACK = "playback", TOPICS = "topics", ONLY_PERSON = "only";
+    public static final String MAIN = "main", COMMENTS = "comments", QUALITY = "quality", PLAYBACK = "playback", TOPICS = "topics", ONLY_PERSON = "only", EPISODES = "episodes";
 
     private static final String PREFS = "tv_playback", CLEAN = "clean";
     private static final int[] QUALITY_VALUES = {QualityPolicy.MAX, QualityPolicy.QHD, QualityPolicy.FULL_HD, QualityPolicy.HD, QualityPolicy.AUTO};
@@ -333,6 +333,8 @@ public final class VideoPanel implements TvUi.Layer {
             commentVersion = comments.version();
         } else if (QUALITY.equals(sub)) {
             focusKey = "q:" + QualityPolicy.getQuality(activity);
+        } else if (EPISODES.equals(sub)) {
+            for (TheaterEpisodes.Episode e : TheaterEpisodes.episodes(activity)) if (e.current) { focusKey = "e:" + e.seq; break; }
         }
         render(specsFor(sub), true);
         scroll.scrollTo(0, 0);
@@ -369,6 +371,7 @@ public final class VideoPanel implements TvUi.Layer {
         if (PLAYBACK.equals(v)) return playbackSpecs();
         if (TOPICS.equals(v)) return topicSpecs();
         if (ONLY_PERSON.equals(v)) return onlySpecs();
+        if (EPISODES.equals(v)) return episodeSpecs();
         return mainSpecs();
     }
 
@@ -414,6 +417,13 @@ public final class VideoPanel implements TvUi.Layer {
             if (s.topics.size() == 1) out.add(row("topic", "tag", "话题 · " + t.name, "", () -> leave(() -> listener.onOpenTopic(t.id, t.name))));
             else out.add(row("topic", "tag", "话题 · " + t.name, "共 " + s.topics.size() + " 个", () -> enterSub(TOPICS, "topic")));
         }
+        // 短剧: the album's episodes (native list), the playing one marked.
+        List<TheaterEpisodes.Episode> episodes = TheaterEpisodes.episodes(activity);
+        if (!episodes.isEmpty()) {
+            String at = "共 " + episodes.size() + " 集";
+            for (TheaterEpisodes.Episode e : episodes) if (e.current) { at = "第 " + e.seq + " 集 / 共 " + episodes.size() + " 集"; break; }
+            out.add(row("episodes", "video_library", "选集", at, () -> enterSub(EPISODES, "episodes")));
+        }
         out.add(row("quality", "high_quality", "清晰度", qualityValue(), () -> enterSub(QUALITY, "quality")));
         out.add(row("playback", "tune", "播放设置", "", () -> enterSub(PLAYBACK, "playback")));
         return out;
@@ -444,6 +454,20 @@ public final class VideoPanel implements TvUi.Layer {
         else if (comments.loading()) out.add(status("status", "加载中…", null));
         else if (empty) out.add(status("status", comments.hasMore() ? "加载中…" : "还没有评论", null));
         else if (!comments.hasMore()) out.add(status("status", "没有更多了", null));
+        return out;
+    }
+
+    /** 选集: every episode of the playing album; OK plays it through the native view model. */
+    private List<Spec> episodeSpecs() {
+        ArrayList<Spec> out = new ArrayList<>();
+        Spec head = new Spec("head", K_HEADER); head.label = "选集"; out.add(head);
+        for (final TheaterEpisodes.Episode e : TheaterEpisodes.episodes(activity)) {
+            Spec o = new Spec("e:" + e.seq, K_SUB);
+            o.label = e.label(); o.dot = e.current; o.focusable = true;
+            o.action = () -> { if (e.current) { host.close(this); return; } if (TheaterEpisodes.play(activity, e)) host.close(this); else host.hint("暂时无法播放这一集"); };
+            out.add(o);
+        }
+        if (out.size() == 1) out.add(status("status", "暂时读不到剧集列表", null));
         return out;
     }
 
@@ -1101,25 +1125,13 @@ public final class VideoPanel implements TvUi.Layer {
     }
 
     /** "1080P" etc.; for 最高可用/2K the actually decoded tier when it is known (spec 05: 缺档时显示实际播放的档位). */
+    /** The option the user chose (最高可用 / 2K / 1080P / 720P / 自动); the real numbers are in the footer. */
     private String qualityValue() {
         int q = QualityPolicy.getQuality(activity);
-        for (int i = 0; i < QUALITY_VALUES.length; i++) if (QUALITY_VALUES[i] == q) {
-            if (q == QualityPolicy.MAX || q == QualityPolicy.QHD) {
-                int edge = Math.min(QualityPolicy.width(), QualityPolicy.height());
-                if (edge > 0) return tier(edge);
-            }
-            return QUALITY_LABELS[i];
-        }
+        for (int i = 0; i < QUALITY_VALUES.length; i++) if (QUALITY_VALUES[i] == q) return QUALITY_LABELS[i];
         return QualityPolicy.qualityLabel();
     }
 
-    private static String tier(int shortEdge) {
-        if (shortEdge >= 2160) return "4K";
-        if (shortEdge >= 1440) return "2K";
-        if (shortEdge >= 1080) return "1080P";
-        if (shortEdge >= 720) return "720P";
-        return shortEdge + "P";
-    }
 
     /** Largest decodable short edge among the playing video's sources, 0 when unknown. */
     private static int maxAvailableShortEdge() {

@@ -1238,6 +1238,11 @@ public final class TvControls implements TvUi.Host {
         switch (code) {
             case KeyEvent.KEYCODE_DPAD_UP: case KeyEvent.KEYCODE_DPAD_DOWN:
             case KeyEvent.KEYCODE_CHANNEL_UP: case KeyEvent.KEYCODE_CHANNEL_DOWN:
+                if (TvActivities.isTheater(activity)) {
+                    // 短剧: the pager holds the current episode; ↑↓ are the previous / next episode.
+                    if (down) { consume(e, HOST_OWNER); if (first) episode(pager, code == KeyEvent.KEYCODE_DPAD_DOWN || code == KeyEvent.KEYCODE_CHANNEL_DOWN ? 1 : -1, e.getEventTime()); }
+                    return true;
+                }
                 if (down) { consume(e, HOST_OWNER); if (first) move(pager, code == KeyEvent.KEYCODE_DPAD_DOWN || code == KeyEvent.KEYCODE_CHANNEL_DOWN ? 1 : -1, e.getEventTime()); }
                 return true;
             case KeyEvent.KEYCODE_DPAD_LEFT: case KeyEvent.KEYCODE_DPAD_RIGHT:
@@ -1422,6 +1427,16 @@ public final class TvControls implements TvUi.Host {
     }
 
     // ---- ↑↓ switch, ←→ seek
+
+    /** 短剧 episode switch through the native view model; the pager move only when episodes are unreadable. */
+    private void episode(View pager, int delta, long eventTime) {
+        switch (TheaterEpisodes.step(activity, delta)) {
+            case TheaterEpisodes.SWITCHED: return;
+            case TheaterEpisodes.FIRST: hint("已经是第一集"); return;
+            case TheaterEpisodes.LAST: hint("已经是最后一集"); return;
+            default: move(pager, delta, eventTime);
+        }
+    }
 
     private void move(View pager, int delta, long eventTime) {
         try {

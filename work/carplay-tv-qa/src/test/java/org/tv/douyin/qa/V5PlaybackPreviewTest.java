@@ -46,6 +46,21 @@ public class V5PlaybackPreviewTest {
  private void settle(){for(int i=0;i<3;i++){ShadowLooper.shadowMainLooper().idleFor(Duration.ofMillis(300));layout();}paintAvatars(app.getWindow().getDecorView());}
  private void press(int key){app.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,key));app.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,key));settle();}
 
+ /** Our column and caption sit where the native item lays out its own (still laid out, alpha 0). */
+ @Test public void railAndCaptionFollowTheNativeItemLayout()throws Exception{
+  FrameLayout item=(FrameLayout)((Recycler)app.pager.getChildAt(0)).holder.itemView;
+  View disc=new View(app);disc.setId(0x7f0a0f0f);FrameLayout.LayoutParams dp=new FrameLayout.LayoutParams(80,80,Gravity.RIGHT|Gravity.BOTTOM);dp.bottomMargin=110;dp.rightMargin=38;item.addView(disc,dp);
+  View text=new View(app);text.setId(0x7f0a0189);FrameLayout.LayoutParams tp=new FrameLayout.LayoutParams(900,160,Gravity.LEFT|Gravity.BOTTOM);tp.leftMargin=30;tp.bottomMargin=120;item.addView(text,tp);
+  layout();settle();settle();
+  View decor=app.getWindow().getDecorView();
+  View rail=find(decor,"12.8万").getRootView()==null?null:(View)((View)find(decor,"12.8万").getParent()).getParent();
+  int[] r=new int[2];rail.getLocationInWindow(r);
+  assertEquals("the column's foot is on the native disc's",1080-110,r[1]+rail.getHeight(),3);
+  View caption=(View)find(decor,"@稻城旅行日记").getParent();int[] c=new int[2];caption.getLocationInWindow(c);
+  assertEquals("caption starts where the native caption starts",30,c[0],3);assertEquals("and ends where it ends",1080-120,c[1]+caption.getHeight(),3);
+ }
+ private static TextView find(View v,String text){if(v instanceof TextView&&v.isShown()&&text.contentEquals(((TextView)v).getText()))return (TextView)v;if(v instanceof ViewGroup)for(int i=0;i<((ViewGroup)v).getChildCount();i++){TextView t=find(((ViewGroup)v).getChildAt(i),text);if(t!=null)return t;}return null;}
+
  @Test public void renderPlaybackAndVideoPanel()throws Exception{
   View decor=app.getWindow().getDecorView();
   assertEquals("like, comment and favourite use the native drawables when the app has them",nativeIcons?3:0,count(decor,"rail-native"));
@@ -56,7 +71,7 @@ public class V5PlaybackPreviewTest {
   press(KeyEvent.KEYCODE_MENU);
   View footer=decor.findViewWithTag("panel-stats");assertNotNull("panel footer",footer);
   assertEquals("the panel footer shows what is actually playing","1920×1080 · 4.2 Mbps · 29.97 fps",""+((TextView)footer).getText());assertTrue(footer.isShown());
-  assertTrue(shows(decor,"H.265 · 补源 · 双播放器 · 掉帧 3"));
+  assertTrue("codec and dropped frames only: no source or player names",shows(decor,"H.265 · 掉帧 3"));
   ScrollView list=firstShown(decor,ScrollView.class);assertNotNull(list);
   assertTrue("long lists (comments) never paint outside their band",list.getClipChildren()&&list.getClipToPadding());
   assertTrue("and nothing paints past the sheet's edge",((View)list.getParent()).getClipToOutline());

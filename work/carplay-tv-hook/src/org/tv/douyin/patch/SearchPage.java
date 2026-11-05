@@ -119,6 +119,7 @@ public final class SearchPage implements TvUi.Layer {
     private boolean userHasMore, userLoading, userLoaded, userFailed;
     private int userGeneration;
     private float contentOffset;
+    private boolean followPending;
 
     /** Focusable middle entries in display order (history/suggestion/literal/hot). */
     private final ArrayList<MidItem> midItems = new ArrayList<>();
@@ -399,7 +400,17 @@ public final class SearchPage implements TvUi.Layer {
         content.addView(tabRow, at(SR_X, KB_Y, -2, TAB_H));
 
         int top = KB_Y + TAB_H + TABS_GAP - VIEW_PAD;
-        viewport = new FrameLayout(c);
+        // The result grid is measured with its full height: a plain FrameLayout caps a wrap_content
+        // child at the viewport, so rows below the fold were measured 0 tall and focus moving into them
+        // never scrolled (ensureCardVisible kept waiting for a height that never came).
+        viewport = new FrameLayout(c) {
+            @Override protected void measureChildWithMargins(View child, int wSpec, int wUsed, int hSpec, int hUsed) {
+                if (child != grid) { super.measureChildWithMargins(child, wSpec, wUsed, hSpec, hUsed); return; }
+                ViewGroup.LayoutParams lp = child.getLayoutParams();
+                int w = getChildMeasureSpec(wSpec, getPaddingLeft() + getPaddingRight() + wUsed, lp.width);
+                child.measure(w, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+            }
+        };
         viewport.setClipChildren(true);
         viewport.setClipToPadding(true);
         FrameLayout.LayoutParams vp = at(SR_X - SIDE_PAD, top, SR_W + 2 * SIDE_PAD, -1);
@@ -796,7 +807,7 @@ public final class SearchPage implements TvUi.Layer {
     private void ensureCardVisible() {
         if (resIndex < 0 || resIndex >= cards.size()) { scrollTo(0); return; }
         View row = cardRows.get(resIndex / 3);
-        if (row.getHeight() == 0) { root.post(this::ensureCardVisible); return; }
+        if (row.getHeight() == 0) { if (!followPending) { followPending = true; root.post(() -> { followPending = false; ensureCardVisible(); }); } return; }
         int viewH = viewport.getHeight(), pad = px(VIEW_PAD);
         if (viewH == 0) return;
         int top = row.getTop(), bottom = row.getBottom();
