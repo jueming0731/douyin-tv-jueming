@@ -116,7 +116,7 @@ public final class SettingsPage implements TvUi.Layer {
 
         sheet = new FrameLayout(c);
         sheet.setClipToOutline(true);
-        sheet.setElevation(px(30));
+        TvStyle.shadow(sheet, TvStyle.SHADOW_HIGH);
         root.addView(sheet, TvStyle.frame(px(SHEET_W), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
 
         LinearLayout content = TvStyle.column(c);
@@ -410,10 +410,8 @@ public final class SettingsPage implements TvUi.Layer {
         target = Math.max(0, Math.min(target, Math.max(0, total - visible)));
         if (target == offset && column.getTranslationY() == -offset) return;
         offset = target;
-        column.animate().cancel();
-        if (animate && TvStyle.animationsEnabled())
-            column.animate().translationY(-offset).setDuration(TvStyle.IN_MS).setInterpolator(TvStyle.EASE).start();
-        else column.setTranslationY(-offset);
+        if (animate) Spring.to(column, Spring.TY, -offset, Spring.SMOOTH);
+        else Spring.set(column, Spring.TY, -offset);
     }
 
     // ------------------------------------------------------------------ actions

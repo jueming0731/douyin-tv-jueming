@@ -34,7 +34,7 @@ public class ChannelListRegressionTest {
   host=new FakeHost(app);host.pager=app.pager;list=new ChannelList(host);host.open(list);layout();
  }
  @After public void stop(){list.directory().cancelPending();UserManager.reset();controller.pause().stop().destroy();}
- private void layout(){View root=app.getWindow().getDecorView();root.measure(View.MeasureSpec.makeMeasureSpec(1920,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(1080,View.MeasureSpec.EXACTLY));root.layout(0,0,1920,1080);ShadowLooper.shadowMainLooper().idleFor(Duration.ofMillis(300));}
+ private void layout(){View root=app.getWindow().getDecorView();root.measure(View.MeasureSpec.makeMeasureSpec(1920,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(1080,View.MeasureSpec.EXACTLY));root.layout(0,0,1920,1080);ShadowLooper.shadowMainLooper().idleFor(Duration.ofMillis(500));} // springs: let the sheet come to rest
  /** The one focused label: white-row ink, excluding icon glyphs. */
  private String focused(){ArrayList<String> out=new ArrayList<>();collect(list.view(),out);assertEquals("Exactly one focused row "+out,1,out.size());return out.get(0);}
  private static void collect(View v,List<String> out){
@@ -44,7 +44,7 @@ public class ChannelListRegressionTest {
 
  @Test public void floatingSheetGeometryFollowsTheSpec(){
   View sheet=((ViewGroup)list.view()).getChildAt(1);int[] xy=new int[2];sheet.getLocationInWindow(xy);
-  assertEquals(40,xy[0]);assertEquals(40,xy[1]);assertEquals(500,sheet.getWidth());assertEquals(1000,sheet.getHeight());
+  assertEquals("tx="+sheet.getTranslationX()+" moving="+org.tv.douyin.patch.Spring.moving(sheet)+" attached="+sheet.isAttachedToWindow()+" alpha="+sheet.getAlpha()+" left="+sheet.getLeft(),40,xy[0]);assertEquals(40,xy[1]);assertEquals(500,sheet.getWidth());assertEquals(1000,sheet.getHeight());
  }
  @Test public void focusStartsOnTheNativeCurrentChannel(){
   assertEquals("推荐",focused());

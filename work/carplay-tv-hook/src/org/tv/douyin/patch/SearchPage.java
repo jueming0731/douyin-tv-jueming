@@ -512,7 +512,7 @@ public final class SearchPage implements TvUi.Layer {
         t.setEllipsize(TextUtils.TruncateAt.END);
         row.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         if (rank > 0 && hotValue > 0) {
-            TextView v = TvStyle.muted(TvStyle.text(c, TvStyle.count(hotValue), 20, TvStyle.MUTED, false));
+            TextView v = TvStyle.digits(TvStyle.muted(TvStyle.text(c, TvStyle.count(hotValue), 20, TvStyle.MUTED, false)));
             v.setSingleLine(true);
             LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             vp.leftMargin = px(12);
@@ -594,7 +594,7 @@ public final class SearchPage implements TvUi.Layer {
             shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0x00000000, 0x8c000000}));
             frame.addView(shade, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(80), Gravity.BOTTOM));
             if (v.likes >= 0) {
-                TextView likes = TvStyle.keep(TvStyle.text(c, "♥ " + TvStyle.count(v.likes), 20, TvStyle.INK, true));
+                TextView likes = TvStyle.digits(TvStyle.keep(TvStyle.text(c, "♥ " + TvStyle.count(v.likes), 20, TvStyle.INK, true)));
                 likes.setShadowLayer(px(6), 0, px(1), 0x99000000);
                 FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.START | Gravity.BOTTOM);
                 lp.leftMargin = px(12); lp.bottomMargin = px(10);
@@ -638,7 +638,7 @@ public final class SearchPage implements TvUi.Layer {
             LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(px(CARD_W), ViewGroup.LayoutParams.WRAP_CONTENT);
             tp.topMargin = px(16);
             card.addView(title, tp);
-            TextView fans = TvStyle.muted(TvStyle.text(c, u.followers >= 0 ? "粉丝 " + TvStyle.count(u.followers) : "", 20, TvStyle.MUTED, false));
+            TextView fans = TvStyle.digits(TvStyle.muted(TvStyle.text(c, u.followers >= 0 ? "粉丝 " + TvStyle.count(u.followers) : "", 20, TvStyle.MUTED, false)));
             fans.setSingleLine(true);
             fans.setGravity(Gravity.CENTER_HORIZONTAL);
             LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(px(CARD_W), ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -676,12 +676,8 @@ public final class SearchPage implements TvUi.Layer {
         k.setBackground(bg);
         k.setTextColor(focused ? TvStyle.FOCUS_INK : TvStyle.INK);
         float s = focused ? 1.08f : 1f;
-        if (k.getScaleX() != s) {
-            k.animate().cancel();
-            if (TvStyle.animationsEnabled()) k.animate().scaleX(s).scaleY(s).setDuration(TvStyle.IN_MS).setInterpolator(TvStyle.EASE).start();
-            else { k.setScaleX(s); k.setScaleY(s); }
-        }
-        k.setElevation(focused ? px(10) : 0);
+        Spring.to(k, Spring.SCALE, s, Spring.FOCUS);
+        TvStyle.shadow(k, focused ? TvStyle.SHADOW_LOW : 0);
     }
 
     private void styleMid(int index, boolean focused) {
@@ -814,9 +810,7 @@ public final class SearchPage implements TvUi.Layer {
     private void scrollTo(float offset) {
         if (offset == contentOffset) return;
         contentOffset = offset;
-        grid.animate().cancel();
-        if (TvStyle.animationsEnabled()) grid.animate().translationY(offset).setDuration(TvStyle.IN_MS).setInterpolator(TvStyle.EASE).start();
-        else grid.setTranslationY(offset);
+        Spring.to(grid, Spring.TY, offset, Spring.SMOOTH);
     }
 
     private void maybeLoadMore() {

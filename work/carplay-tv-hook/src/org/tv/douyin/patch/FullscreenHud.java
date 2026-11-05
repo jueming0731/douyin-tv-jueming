@@ -304,9 +304,10 @@ public final class FullscreenHud {
         // ---- progress (spec .pausebar)
         progressBox = TvStyle.column(c);
         LinearLayout times = TvStyle.line(c);
-        Typeface mono = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD);
-        posText = shadow(TvStyle.text(c, "--:--", 30, TvStyle.INK, true)); posText.setTypeface(mono);
-        durText = shadow(TvStyle.text(c, "--:--", 30, TvStyle.INK, true)); durText.setTypeface(mono);
+        // Tabular figures instead of a monospace face: the time keeps its width, the type stays the UI's.
+        Typeface medium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
+        posText = TvStyle.digits(shadow(TvStyle.text(c, "--:--", 30, TvStyle.INK, false))); posText.setTypeface(medium);
+        durText = TvStyle.digits(shadow(TvStyle.text(c, "--:--", 30, TvStyle.INK, false))); durText.setTypeface(medium);
         times.addView(posText, new LinearLayout.LayoutParams(-2, -2));
         times.addView(new View(c), new LinearLayout.LayoutParams(0, 1, 1f));
         times.addView(durText, new LinearLayout.LayoutParams(-2, -2));
@@ -644,8 +645,7 @@ public final class FullscreenHud {
             View v = stripItems.get(i);
             boolean on = i == stripFocus;
             v.setBackground(on ? TvStyle.round(activity, 0x40ffffff, 20) : null);
-            float scale = on ? 1.06f : 1f;
-            v.setScaleX(scale); v.setScaleY(scale);
+            Spring.to(v, Spring.SCALE, on ? 1.08f : 1f, Spring.FOCUS);
             if (v instanceof TextView) ((TextView) v).setTextColor(on ? TvStyle.INK : 0xccffffff);
         }
     }
@@ -668,7 +668,7 @@ public final class FullscreenHud {
         visible = value;
         if (!value) {
             ui.removeCallbacks(keyHintTimeout); ui.removeCallbacks(tipTimeout); ui.removeCallbacks(chipTimeout);
-            for (View v : new View[]{keyHint, tip, chip, burst}) { v.animate().cancel(); v.setVisibility(View.GONE); v.setAlpha(1f); v.setScaleX(1f); v.setScaleY(1f); }
+            for (View v : new View[]{keyHint, tip, chip, burst}) { v.animate().cancel(); Spring.stop(v); v.setVisibility(View.GONE); v.setAlpha(1f); v.setScaleX(1f); v.setScaleY(1f); }
             hideStrip(false);
         }
         applyVisibility();
@@ -1042,10 +1042,8 @@ public final class FullscreenHud {
         }
         if (target == railLift) return;
         railLift = target;
-        rail.animate().cancel();
-        if (rail.getVisibility() == View.VISIBLE && TvStyle.animationsEnabled() && root.isShown())
-            rail.animate().translationY(target).setDuration(TvStyle.IN_MS).setInterpolator(TvStyle.EASE).withEndAction(null).start();
-        else rail.setTranslationY(target);
+        if (rail.getVisibility() == View.VISIBLE && root.isShown()) Spring.to(rail, Spring.TY, target, Spring.SMOOTH);
+        else Spring.set(rail, Spring.TY, target);
     }
 
     /** The disc turns only while the column is on screen and the video plays (native behaviour). */
@@ -1063,7 +1061,7 @@ public final class FullscreenHud {
         if (!stripShown && strip.getVisibility() != View.VISIBLE) return;
         Runnable done = new Runnable() { @Override public void run() { stripShown = false; strip.removeAllViews(); stripItems.clear(); stripPeople.clear(); applyVisibility(); } };
         if (animate) TvStyle.exit(strip, 0, done);
-        else { strip.animate().cancel(); strip.setVisibility(View.GONE); strip.setAlpha(1f); strip.setTranslationX(0f); done.run(); }
+        else { strip.animate().cancel(); Spring.stop(strip); strip.setVisibility(View.GONE); strip.setAlpha(1f); strip.setTranslationX(0f); done.run(); }
     }
 
     // ================================================================== view builders
@@ -1169,7 +1167,7 @@ public final class FullscreenHud {
     }
 
     private TextView railCount() {
-        TextView v = shadow(TvStyle.text(activity, "", 24, 0xe6ffffff, false));
+        TextView v = TvStyle.digits(shadow(TvStyle.text(activity, "", 24, 0xe6ffffff, false)));
         v.setSingleLine(true); v.setGravity(Gravity.CENTER_HORIZONTAL);
         return v;
     }
@@ -1205,7 +1203,7 @@ public final class FullscreenHud {
     private int px(float v) { return TvStyle.px(activity, v); }
 
     private static void setText(TextView v, String value) { if (!value.contentEquals(v.getText())) v.setText(value); }
-    private static void setVis(View v, boolean shown) { int target = shown ? View.VISIBLE : View.GONE; if (v.getVisibility() != target) { v.animate().cancel(); v.setAlpha(1f); v.setVisibility(target); } }
+    private static void setVis(View v, boolean shown) { int target = shown ? View.VISIBLE : View.GONE; if (v.getVisibility() != target) { v.animate().cancel(); Spring.stop(v); v.setAlpha(1f); v.setVisibility(target); } }
     private static boolean main() { return Looper.myLooper() == Looper.getMainLooper(); }
 
     /** Thick spec-02 track: 10px rgba(255,255,255,.28), white fill, 26px knob with a 6px halo. */

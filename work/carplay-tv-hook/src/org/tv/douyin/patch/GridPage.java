@@ -353,7 +353,7 @@ public final class GridPage implements TvUi.Layer {
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        subtitle = TvStyle.text(c, "", TvStyle.TEXT_BODY, TvStyle.MUTED, false);
+        subtitle = TvStyle.digits(TvStyle.text(c, "", TvStyle.TEXT_BODY, TvStyle.MUTED, false));
         subtitle.setSingleLine(true);
         subtitle.setEllipsize(TextUtils.TruncateAt.END);
         names.addView(title, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -795,10 +795,11 @@ public final class GridPage implements TvUi.Layer {
         h.title.setTextColor(focused ? TvStyle.INK : TITLE_IDLE);
         h.title.getPaint().setFakeBoldText(focused);
         h.title.invalidate();
-        // Focus always gets the ring + 8% lift; recycled rows drop it without animating.
+        // Focus always floats the card (lift, shadow, sheen); recycled rows drop it without animating.
         if (focused || animate) { TvStyle.card(h.card, h.image, focused); return; }
         h.card.animate().cancel();
-        h.card.setScaleX(1f); h.card.setScaleY(1f); h.card.setTranslationY(0f); h.card.setElevation(0f);
+        Spring.set(h.card, Spring.SCALE, 1f); Spring.set(h.card, Spring.TY, 0f); Spring.set(h.card, Spring.TZ, 0f);
+        h.card.setElevation(0f);
         h.image.setForeground(null);
     }
 
@@ -899,7 +900,7 @@ public final class GridPage implements TvUi.Layer {
             View shade = new View(c);
             shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0x99000000, 0x00000000}));
             h.image.addView(shade, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(84), Gravity.BOTTOM));
-            h.badge = TvStyle.keep(TvStyle.text(c, "", 20, TvStyle.INK, true));
+            h.badge = TvStyle.digits(TvStyle.keep(TvStyle.text(c, "", 20, TvStyle.INK, true)));
             h.badge.setSingleLine(true);
             h.badge.setShadowLayer(px(4), 0, px(1), 0x99000000);
             FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.LEFT);

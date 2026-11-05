@@ -187,7 +187,7 @@ public final class LiveRoom {
         col.addView(name, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout sub = TvStyle.line(c);
         sub.addView(liveTag(c), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        viewers = single(TvStyle.text(c, "", 20, 0xffc3c9d6, false));
+        viewers = TvStyle.digits(single(TvStyle.text(c, "", 20, 0xffc3c9d6, false)));
         LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         vp.leftMargin = px(12);
         sub.addView(viewers, vp);

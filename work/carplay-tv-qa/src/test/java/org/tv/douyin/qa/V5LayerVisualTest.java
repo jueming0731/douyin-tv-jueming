@@ -47,7 +47,7 @@ public class V5LayerVisualTest {
   Rect s=rect(sheet);assertEquals(40,s.left);assertEquals(40,s.top);
   TextView current=focusedRow("推荐");assertNotNull("Focus starts on the native current channel",current);
   Bitmap list=save("v5-channel-list.png");
-  Rect row=rect((View)current.getParent());int focusPixel=list.getPixel(row.right-30,row.centerY());
+  Rect row=rect((View)current.getParent());int focusPixel=list.getPixel(row.right-12,row.centerY()); // inside the fill, right of the current-channel dot
   assertTrue("Focused row is a white fill, was "+Integer.toHexString(focusPixel),Color.red(focusPixel)>235&&Color.green(focusPixel)>235&&Color.blue(focusPixel)>235);
   int video=list.getPixel(1500,540);assertTrue("Right of the sheet the video stays visible under a light dim",Color.blue(video)>0x20);
   list.recycle();

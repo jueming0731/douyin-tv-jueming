@@ -43,7 +43,7 @@ public final class ExitDialog implements TvUi.Layer {
         card.setGravity(Gravity.CENTER_HORIZONTAL);
         int pad = TvStyle.px(c, 48);
         card.setPadding(pad, TvStyle.px(c, 52), pad, pad);
-        card.setElevation(TvStyle.px(c, 40));
+        TvStyle.shadow(card, TvStyle.SHADOW_HIGH);
         root.addView(card, TvStyle.frame(TvStyle.px(c, 640), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
 
         TextView mark = TvStyle.icon(c, "logout", 40, TvStyle.INK);
@@ -85,7 +85,7 @@ public final class ExitDialog implements TvUi.Layer {
         Context c = root.getContext();
         resolving = false;
         selected = CANCEL;
-        card.setBackground(TvStyle.sheet(c, host.tint(), 44));
+        card.setBackground(TvStyle.sheet(c, host.tint(), TvStyle.SHEET_RADIUS));
         paint();
         root.setVisibility(View.VISIBLE);
         TvStyle.enter(dim, 0);
@@ -134,13 +134,8 @@ public final class ExitDialog implements TvUi.Layer {
             pill.setTextColor(focused ? TvStyle.FOCUS_INK : TvStyle.INK);
             pill.getPaint().setFakeBoldText(focused);
             pill.invalidate();
-            pill.setElevation(focused ? TvStyle.px(c, 12) : 0);
-            float s = focused ? 1.04f : 1f;
-            if (pill.getScaleX() != s) {
-                pill.animate().cancel();
-                if (TvStyle.animationsEnabled()) pill.animate().scaleX(s).scaleY(s).setDuration(TvStyle.IN_MS).setInterpolator(TvStyle.EASE).start();
-                else { pill.setScaleX(s); pill.setScaleY(s); }
-            }
+            TvStyle.shadow(pill, focused ? TvStyle.SHADOW_LOW : 0);
+            Spring.to(pill, Spring.SCALE, focused ? 1.04f : 1f, Spring.FOCUS);
         }
     }
 }

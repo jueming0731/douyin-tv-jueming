@@ -129,7 +129,7 @@ public final class ProfilePage implements TvUi.Layer {
         pill.setGravity(Gravity.CENTER);
         pill.setPadding(TvStyle.px(c, 40), 0, TvStyle.px(c, 44), 0);
         pill.setBackground(TvStyle.pill(c, TvStyle.FOCUS_FILL));
-        pill.setElevation(TvStyle.px(c, 12));
+        TvStyle.shadow(pill, TvStyle.SHADOW_LOW);
         TextView qr = TvStyle.icon(c, "qr_code", 32, TvStyle.FOCUS_INK);
         pill.addView(qr, new LinearLayout.LayoutParams(TvStyle.px(c, 40), TvStyle.px(c, 40)));
         TextView label = TvStyle.text(c, "扫码登录", TvStyle.TEXT_ROW, TvStyle.FOCUS_INK, true);

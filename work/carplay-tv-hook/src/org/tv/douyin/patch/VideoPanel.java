@@ -94,6 +94,8 @@ public final class VideoPanel implements TvUi.Layer {
     private static final int[] QUALITY_VALUES = {QualityPolicy.MAX, QualityPolicy.QHD, QualityPolicy.FULL_HD, QualityPolicy.HD, QualityPolicy.AUTO};
     private static final String[] QUALITY_LABELS = {"最高可用", "2K", "1080P", "720P", "自动"};
     private static final int K_ROW = 0, K_SUB = 1, K_HEADER = 2, K_GROUP = 3, K_CARD = 4, K_COMMENT = 5, K_STATUS = 6;
+    /** Rows moved from 40 to SHEET_INSET from the sheet edge; inner paddings grow by this so text stays put. */
+    private static final int EDGE_SHIFT = 40 - TvStyle.SHEET_INSET;
     private static final long VERIFY_MS = 2500, WATCH_MS = 6000, TICK_MS = 250;
 
     private final TvUi.Host host;
@@ -149,28 +151,31 @@ public final class VideoPanel implements TvUi.Layer {
         sheet.addView(scroll, scrollParams);
         // ---- footer: what is actually playing (decoded size · bitrate · frame rate, then codec · source)
         stats = TvStyle.column(c);
-        stats.setPadding(px(40), px(16), px(40), px(28));
+        stats.setPadding(px(62), px(16), px(62), px(28)); // aligned with the rows' icon column
         View rule = new View(c); rule.setBackgroundColor(0x1fffffff);
         stats.addView(rule, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, px(1))));
-        statsMain = TvStyle.text(c, "", 22, 0xd9ffffff, false);
+        statsMain = TvStyle.digits(TvStyle.text(c, "", 22, 0xd9ffffff, false));
         statsMain.setSingleLine(true); statsMain.setEllipsize(android.text.TextUtils.TruncateAt.END);
         statsMain.setTag("panel-stats");
         LinearLayout.LayoutParams mainParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         mainParams.topMargin = px(14);
         stats.addView(statsMain, mainParams);
-        statsMore = TvStyle.text(c, "", 18, TvStyle.MUTED, false);
+        statsMore = TvStyle.digits(TvStyle.text(c, "", 18, TvStyle.MUTED, false));
         statsMore.setSingleLine(true); statsMore.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams moreParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         moreParams.topMargin = px(4);
         stats.addView(statsMore, moreParams);
         sheet.addView(stats, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
         content = TvStyle.column(c);
-        content.setPadding(px(40), 0, px(40), px(16));
+        // Rows sit SHEET_INSET from the sheet edge with concentric corners (ROW_RADIUS = sheet − inset);
+        // everything keeps its text column at 40 + its own padding via EDGE_SHIFT.
+        content.setPadding(px(TvStyle.SHEET_INSET), 0, px(TvStyle.SHEET_INSET), px(16));
         scroll.addView(content, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         comments = new CommentSession(activity, host.ui(), event -> { if (open) key(event); return true; });
         tint = host.tint();
         sheet.setBackground(TvStyle.sheet(c, tint, TvStyle.SHEET_RADIUS));
         SmoothRect.clip(sheet, px(TvStyle.SHEET_RADIUS)); // nothing inside paints past the sheet's edge
+        TvStyle.shadow(sheet, TvStyle.SHADOW_HIGH);
         sheet.setVisibility(View.GONE);
     }
 
@@ -805,7 +810,7 @@ public final class VideoPanel implements TvUi.Layer {
             if (prev.kind == K_HEADER) top = Math.max(top, 10);
             lp.topMargin = px(top);
         }
-        if (s.kind == K_GROUP) lp.leftMargin = px(22);
+        if (s.kind == K_GROUP) lp.leftMargin = px(22 + EDGE_SHIFT);
         if (s.kind == K_COMMENT && s.row != null && s.row.type == CommentSession.Row.REPLY) lp.leftMargin = px(68);
         return lp;
     }
@@ -817,8 +822,8 @@ public final class VideoPanel implements TvUi.Layer {
         switch (s.kind) {
             case K_CARD: {
                 LinearLayout card = TvStyle.line(c);
-                card.setBackground(TvStyle.round(c, 0x14ffffff, 28));
-                card.setPadding(px(20), px(18), px(20), px(18));
+                card.setBackground(TvStyle.round(c, 0x14ffffff, TvStyle.ROW_RADIUS));
+                card.setPadding(px(20 + EDGE_SHIFT), px(18), px(20 + EDGE_SHIFT), px(18));
                 card.addView(avatar(72, s.ring, s.avatar, false), new LinearLayout.LayoutParams(px(72), px(72)));
                 LinearLayout col = TvStyle.column(c);
                 TextView name = single(TvStyle.text(c, s.label, 32, TvStyle.INK, true));
@@ -847,7 +852,7 @@ public final class VideoPanel implements TvUi.Layer {
             }
             case K_HEADER: {
                 LinearLayout line = TvStyle.line(c);
-                line.setPadding(0, 0, 0, px(10));
+                line.setPadding(px(EDGE_SHIFT), 0, px(EDGE_SHIFT), px(10));
                 line.addView(TvStyle.icon(c, "arrow_back", 30, TvStyle.INK), new LinearLayout.LayoutParams(px(36), ViewGroup.LayoutParams.WRAP_CONTENT));
                 TextView title = TvStyle.text(c, s.label, 30, TvStyle.INK, true);
                 LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -871,7 +876,7 @@ public final class VideoPanel implements TvUi.Layer {
             }
             case K_SUB: {
                 LinearLayout line = TvStyle.line(c);
-                line.setPadding(px(76), 0, px(22), 0);
+                line.setPadding(px(76 + EDGE_SHIFT), 0, px(22 + EDGE_SHIFT), 0);
                 TextView label = single(TvStyle.text(c, s.label, 26, TvStyle.INK, false));
                 line.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                 if (s.dot) line.addView(TvStyle.keep(TvStyle.text(c, "●", 18, TvStyle.BRAND, false)));
@@ -885,14 +890,14 @@ public final class VideoPanel implements TvUi.Layer {
             }
             case K_STATUS: {
                 TextView t = TvStyle.text(c, s.label, 24, TvStyle.MUTED, false);
-                t.setPadding(px(18), px(16), px(18), px(16));
+                t.setPadding(px(18 + EDGE_SHIFT), px(16), px(18 + EDGE_SHIFT), px(16));
                 t.setGravity(Gravity.CENTER_VERTICAL);
                 slot.view = t; slot.target = t; slot.label = t;
                 break;
             }
             default: {
                 LinearLayout line = TvStyle.line(c);
-                line.setPadding(px(22), 0, px(22), 0);
+                line.setPadding(px(22 + EDGE_SHIFT), 0, px(22 + EDGE_SHIFT), 0);
                 if (s.person) {
                     line.addView(avatar(48, s.ring, s.avatar, s.liveBadge), new LinearLayout.LayoutParams(px(48), px(48)));
                 } else {
@@ -905,7 +910,7 @@ public final class VideoPanel implements TvUi.Layer {
                 lp.leftMargin = px(18);
                 line.addView(label, lp);
                 if (!s.value.isEmpty()) {
-                    TextView value = single(TvStyle.muted(TvStyle.text(c, s.value, 24, TvStyle.MUTED, false)));
+                    TextView value = TvStyle.digits(single(TvStyle.muted(TvStyle.text(c, s.value, 24, TvStyle.MUTED, false))));
                     LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                     vp.leftMargin = px(12);
                     line.addView(value, vp);
@@ -923,10 +928,10 @@ public final class VideoPanel implements TvUi.Layer {
         LinearLayout line = TvStyle.line(c);
         line.setGravity(Gravity.TOP);
         boolean reply = r.type == CommentSession.Row.REPLY;
-        line.setPadding(px(18), px(reply ? 8 : 16), px(18), px(16));
+        line.setPadding(px(18 + EDGE_SHIFT), px(reply ? 8 : 16), px(18 + EDGE_SHIFT), px(16));
         if (r.type == CommentSession.Row.CONTROL) {
             TextView t = TvStyle.text(c, r.controlText, 22, TvStyle.MUTED, false);
-            line.setPadding(px(18 + 68), px(10), px(18), px(10));
+            line.setPadding(px(18 + EDGE_SHIFT + 68), px(10), px(18 + EDGE_SHIFT), px(10));
             line.addView(t);
             return line;
         }
@@ -1053,16 +1058,16 @@ public final class VideoPanel implements TvUi.Layer {
                         s.pill.setBackground(TvStyle.pill(c, fill));
                         s.pill.setTextColor(f ? TvStyle.FOCUS_INK : s.spec.pillFollowing ? TvStyle.MUTED : TvStyle.INK);
                         float scale = f ? 1.04f : 1f;
-                        if (s.pill.getScaleX() != scale) { s.pill.animate().cancel(); s.pill.animate().scaleX(scale).scaleY(scale).setDuration(TvStyle.IN_MS).setInterpolator(TvStyle.EASE).start(); }
-                        s.pill.setElevation(f ? px(12) : 0);
+                        Spring.to(s.pill, Spring.SCALE, scale, Spring.FOCUS);
+                        TvStyle.shadow(s.pill, f ? TvStyle.SHADOW_LOW : 0);
                     }
                     break;
                 case K_COMMENT: case K_STATUS:
                     if (f && s.spec.focusable) {
-                        SmoothRect ring = TvStyle.round(c, 0x1fffffff, 24);
+                        SmoothRect ring = TvStyle.round(c, 0x1fffffff, TvStyle.ROW_RADIUS);
                         ring.setStroke(px(3), 0xe6ffffff);
                         s.view.setBackground(ring);
-                        s.view.setElevation(px(10));
+                        TvStyle.shadow(s.view, TvStyle.SHADOW_LOW);
                     } else { s.view.setBackground(null); s.view.setElevation(0); }
                     break;
                 default: break;

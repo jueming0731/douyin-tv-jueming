@@ -35,8 +35,14 @@ public final class TvStyle {
     public static final int DEFAULT_TINT = 0xff3a4150;
 
     // ---- geometry (1080p pixels)
-    public static final int SAFE_X = 96, SAFE_Y = 54, FLOAT_GAP = 40, SHEET_RADIUS = 32;
-    public static final int RIGHT_PANEL_W = 600, LEFT_LIST_W = 500, ROW_H = 68, ROW_RADIUS = 14, CARD_RADIUS = 20;
+    public static final int SAFE_X = 96, SAFE_Y = 54, FLOAT_GAP = 40, SHEET_RADIUS = 36;
+    /** Concentric corners (Apple): a surface nested {@code inset} px inside one of radius R gets R − inset.
+     * Rows and cards inside the floating sheets sit SHEET_INSET from the sheet edge. */
+    public static final int SHEET_INSET = 16;
+    public static final int RIGHT_PANEL_W = 600, LEFT_LIST_W = 500, ROW_H = 68, CARD_RADIUS = 20;
+    public static final int ROW_RADIUS = concentric(SHEET_RADIUS, SHEET_INSET);
+    /** Shadow levels (elevation, 1080p px): focused rows, small floating chips, sheets / focused cards. */
+    public static final int SHADOW_LOW = 8, SHADOW_MID = 20, SHADOW_HIGH = 36;
     public static final int TEXT_BODY = 24, TEXT_ROW = 28, TEXT_TITLE = 32, TEXT_HEAD = 40;
     public static final long IN_MS = 180, OUT_MS = 150;
 
@@ -46,6 +52,18 @@ public final class TvStyle {
     public static boolean animationsEnabled() {
         return android.os.Build.VERSION.SDK_INT < 26 || android.animation.ValueAnimator.areAnimatorsEnabled();
     }
+
+    /** Inner radius of a surface {@code inset} px inside an outer one of {@code outer} (never below 8). */
+    public static int concentric(int outer, int inset) { return Math.max(8, outer - inset); }
+
+    /** Soft, downward shadow of one of the SHADOW_* levels (0 removes it). */
+    public static void shadow(View v, int level) {
+        v.setElevation(level <= 0 ? 0 : px(v.getContext(), level));
+        if (level > 0 && android.os.Build.VERSION.SDK_INT >= 28) { v.setOutlineSpotShadowColor(0xff000000); v.setOutlineAmbientShadowColor(0xff000000); }
+    }
+
+    /** Tabular figures: counts and times that change keep their width, so text never jitters. */
+    public static TextView digits(TextView v) { v.setFontFeatureSettings("tnum"); return v; }
 
     public static int px(Context c, float value) {
         return Math.max(1, Math.round(value * c.getResources().getDisplayMetrics().widthPixels / 1920f));
@@ -109,23 +127,51 @@ public final class TvStyle {
         Context c = row.getContext();
         row.setBackground(round(c, focused ? FOCUS_FILL : selected ? ROW_SELECTED : ROW_IDLE, ROW_RADIUS));
         tintTexts(row, focused ? FOCUS_INK : INK);
-        float s = focused ? 1.02f : 1f;
-        if (row.getScaleX() != s) { row.animate().cancel(); row.animate().scaleX(s).scaleY(s).setDuration(IN_MS).setInterpolator(EASE).start(); }
-        row.setElevation(focused ? px(c, 10) : 0);
+        Spring.to(row, Spring.SCALE, focused ? 1.02f : 1f, Spring.FOCUS);
+        shadow(row, focused ? SHADOW_LOW : 0);
     }
 
-    /** Card focus (grid): white ring around the image, 8% scale, lift. */
+    /**
+     * Card focus, tvOS style: the focused card floats up — 10% larger, lifted, a large soft shadow
+     * under it and a light sheen across its image — instead of drawing an outline. Springs, so
+     * fast moves across a grid retarget without restarting.
+     */
     public static void card(View card, View image, boolean focused) {
         Context c = card.getContext();
-        float s = focused ? 1.08f : 1f;
-        card.animate().cancel();
-        card.animate().scaleX(s).scaleY(s).translationY(focused ? -px(c, 6) : 0).setDuration(IN_MS).setInterpolator(EASE).start();
-        if (image != null) {
-            SmoothRect ring = new SmoothRect(0x00000000, px(c, CARD_RADIUS));
-            if (focused) ring.setStroke(px(c, 5), FOCUS_FILL);
-            image.setForeground(ring);
+        Spring.to(card, Spring.SCALE, focused ? 1.1f : 1f, Spring.FOCUS);
+        Spring.to(card, Spring.TY, focused ? -px(c, 8) : 0f, Spring.FOCUS);
+        Spring.to(card, Spring.TZ, focused ? px(c, SHADOW_HIGH) : 0f, Spring.SMOOTH);
+        if (android.os.Build.VERSION.SDK_INT >= 28) { card.setOutlineSpotShadowColor(0xff000000); card.setOutlineAmbientShadowColor(0xff000000); }
+        if (image != null) sheen(image, focused);
+    }
+
+    /** Light from the top-left across a focused image, plus a hairline highlight on its edge. */
+    private static void sheen(View image, boolean focused) {
+        Drawable current = image.getForeground();
+        if (!focused) {
+            if (current instanceof SmoothRect) fade((SmoothRect) current, 0, () -> { if (image.getForeground() == current && current.getAlpha() == 0) image.setForeground(null); });
+            return;
         }
-        card.setElevation(focused ? px(c, 24) : 0);
+        SmoothRect light = current instanceof SmoothRect ? (SmoothRect) current : null;
+        if (light == null) {
+            Context c = image.getContext();
+            light = new SmoothRect(0, px(c, CARD_RADIUS));
+            light.setGradient(new int[]{0x42ffffff, 0x10ffffff, 0x00ffffff, 0x00ffffff});
+            light.setStroke(Math.max(1, px(c, 2f)), 0x73ffffff);
+            light.setAlpha(0);
+            image.setForeground(light);
+        }
+        fade(light, 255, null);
+    }
+
+    private static void fade(final Drawable d, int to, Runnable after) {
+        if (!animationsEnabled()) { d.setAlpha(to); if (after != null) after.run(); return; }
+        android.animation.ValueAnimator a = android.animation.ValueAnimator.ofInt(d.getAlpha(), to);
+        a.setDuration(to > 0 ? 260 : OUT_MS);
+        a.setInterpolator(EASE);
+        a.addUpdateListener(an -> d.setAlpha((Integer) an.getAnimatedValue()));
+        if (after != null) a.addListener(new android.animation.AnimatorListenerAdapter() { @Override public void onAnimationEnd(android.animation.Animator an) { after.run(); } });
+        a.start();
     }
 
     /** Keep secondary labels muted while the row's main label follows the row ink. */
@@ -155,18 +201,24 @@ public final class TvStyle {
     /** Slide+fade in from a side (dx in px, negative = from left). Transform/alpha only. */
     public static void enter(View v, float dx) {
         v.animate().cancel();
+        boolean shown = v.getVisibility() == View.VISIBLE;
         v.setVisibility(View.VISIBLE);
-        if (!TvStyle.animationsEnabled()) { v.setAlpha(1f); v.setTranslationX(0f); return; }
-        v.setAlpha(0f); v.setTranslationX(dx);
-        v.animate().alpha(1f).translationX(0f).setDuration(IN_MS).setInterpolator(EASE).withEndAction(null).start();
+        if (!TvStyle.animationsEnabled()) { Spring.stop(v); v.setAlpha(1f); v.setTranslationX(0f); return; }
+        // Re-entering while still leaving continues from where it is, with its velocity.
+        if (!shown || !Spring.moving(v)) { Spring.set(v, Spring.ALPHA, 0f); Spring.set(v, Spring.TX, dx); }
+        Spring.to(v, Spring.TX, 0f, Spring.SMOOTH);
+        Spring.to(v, Spring.ALPHA, 1f, Spring.FADE);
     }
 
     public static void exit(View v, float dx, Runnable after) {
         v.animate().cancel();
-        if (!TvStyle.animationsEnabled() || v.getVisibility() != View.VISIBLE) { v.setVisibility(View.GONE); v.setAlpha(1f); v.setTranslationX(0f); if (after != null) after.run(); return; }
-        v.animate().alpha(0f).translationX(dx).setDuration(OUT_MS).setInterpolator(EASE).withEndAction(() -> {
-            v.setVisibility(View.GONE); v.setAlpha(1f); v.setTranslationX(0f); if (after != null) after.run();
-        }).start();
+        if (!TvStyle.animationsEnabled() || v.getVisibility() != View.VISIBLE) {
+            Spring.stop(v); v.setVisibility(View.GONE); v.setAlpha(1f); v.setTranslationX(0f); if (after != null) after.run(); return;
+        }
+        Spring.to(v, Spring.TX, dx, Spring.SMOOTH);
+        Spring.to(v, Spring.ALPHA, 0f, Spring.FADE, () -> {
+            Spring.set(v, Spring.TX, 0f); v.setVisibility(View.GONE); v.setAlpha(1f); if (after != null) after.run();
+        });
     }
 
     /** Compact count like the native app: 9999, 1.2万, 3.4亿. */

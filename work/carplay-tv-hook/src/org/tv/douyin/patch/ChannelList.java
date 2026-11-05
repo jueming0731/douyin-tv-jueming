@@ -33,6 +33,8 @@ import java.util.List;
  */
 public final class ChannelList implements TvUi.Layer {
     private static final int ROW_H = 60, ROW_GAP = 4, EDGE = 10, AVATAR = 56, FADE = 56;
+    /** Rows moved to SHEET_INSET from the sheet edges (were 56 left / 32 right): inner padding grows by this. */
+    private static final int LEFT_SHIFT = 56 - TvStyle.SHEET_INSET, RIGHT_SHIFT = 32 - TvStyle.SHEET_INSET;
 
     private final TvUi.Host host;
     private final ChannelDirectory directory;
@@ -71,18 +73,20 @@ public final class ChannelList implements TvUi.Layer {
 
         sheet = new FrameLayout(c);
         sheet.setClipToOutline(true);
-        sheet.setElevation(TvStyle.px(c, 30));
+        TvStyle.shadow(sheet, TvStyle.SHADOW_HIGH);
         FrameLayout.LayoutParams sheetParams = TvStyle.frame(TvStyle.px(c, TvStyle.LEFT_LIST_W), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START | Gravity.TOP);
         sheetParams.leftMargin = sheetParams.topMargin = sheetParams.bottomMargin = TvStyle.px(c, TvStyle.FLOAT_GAP);
         root.addView(sheet, sheetParams);
 
         LinearLayout column = TvStyle.column(c);
         column.setClipChildren(true);
-        column.setPadding(TvStyle.px(c, 56 - EDGE), TvStyle.px(c, 44), TvStyle.px(c, 32 - EDGE), TvStyle.px(c, 44));
+        // Rows sit SHEET_INSET from both sheet edges (concentric ROW_RADIUS); their inner padding
+        // keeps the labels where they were (56 from the left edge).
+        column.setPadding(TvStyle.px(c, TvStyle.SHEET_INSET - EDGE), TvStyle.px(c, 44), TvStyle.px(c, TvStyle.SHEET_INSET - EDGE), TvStyle.px(c, 44));
         sheet.addView(column, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         header = TvStyle.line(c);
-        header.setPadding(TvStyle.px(c, 12), 0, TvStyle.px(c, 12), 0);
+        header.setPadding(TvStyle.px(c, 12 + LEFT_SHIFT), 0, TvStyle.px(c, 12 + RIGHT_SHIFT), 0);
         LinearLayout.LayoutParams headerParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, TvStyle.px(c, 72));
         headerParams.leftMargin = headerParams.rightMargin = TvStyle.px(c, EDGE);
         headerParams.bottomMargin = TvStyle.px(c, 16);
@@ -287,7 +291,7 @@ public final class ChannelList implements TvUi.Layer {
                     LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                     p.topMargin = TvStyle.px(c, 14);
                     p.bottomMargin = TvStyle.px(c, 4);
-                    p.leftMargin = TvStyle.px(c, 76); // aligned with row labels (22 pad + 40 icon + 14)
+                    p.leftMargin = TvStyle.px(c, 76 + LEFT_SHIFT); // aligned with row labels
                     list.addView(label, p);
                 }
                 group = e.group;
@@ -298,7 +302,7 @@ public final class ChannelList implements TvUi.Layer {
 
     private Row row(Context c, ChannelDirectory.Entry e) {
         LinearLayout view = TvStyle.line(c);
-        view.setPadding(TvStyle.px(c, 22), 0, TvStyle.px(c, 22), 0);
+        view.setPadding(TvStyle.px(c, 22 + LEFT_SHIFT), 0, TvStyle.px(c, 22 + RIGHT_SHIFT), 0);
         TextView icon = TvStyle.icon(c, e.icon == null ? "" : e.icon, 32, TvStyle.INK);
         icon.setAlpha(.9f);
         LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(TvStyle.px(c, 40), ViewGroup.LayoutParams.MATCH_PARENT);
@@ -357,9 +361,8 @@ public final class ChannelList implements TvUi.Layer {
         }
         target = Math.max(0, Math.min(target, Math.max(0, contentH - viewportH)));
         offset = target;
-        list.animate().cancel();
-        if (animate && TvStyle.animationsEnabled()) list.animate().translationY(-target).setDuration(TvStyle.IN_MS).setInterpolator(TvStyle.EASE).start();
-        else list.setTranslationY(-target);
+        if (animate) Spring.to(list, Spring.TY, -target, Spring.SMOOTH);
+        else Spring.set(list, Spring.TY, -target);
         updateFade();
     }
 
