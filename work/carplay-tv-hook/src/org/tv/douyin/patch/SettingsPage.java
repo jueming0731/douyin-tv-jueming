@@ -35,7 +35,6 @@ import java.util.List;
  * 自动 with a red dot on the current choice. This is the global preference, so all five tiers are
  * offered (the right panel hides tiers the playing video lacks). For 最高可用/2K the value adds
  * the actually decoded tier when it differs ("2K · 实际 1080P").</li>
- * <li>双播放器 — 开 / 关 ({@link InlineDualPlayer#isEnabled}/{@link InlineDualPlayer#setEnabled}).</li>
  * <li>推荐方向 — only when the persisted legacy FeedModes value is not MIXED at open (otherwise
  * that filter could never be reset from v5); cycles 全部 / 只看横屏 / 只看竖屏.</li>
  * <li>账号 — "已登录：昵称" (OK opens our 我的 page: host.openPage("profile")) or
@@ -69,7 +68,6 @@ public final class SettingsPage implements TvUi.Layer {
         default void onCropChanged(boolean crop) {}
         default void onCleanChanged(boolean clean) {}
         default void onQualityChanged(int quality) {}
-        default void onDualPlayerChanged(boolean enabled) {}
         default void onFeedModeChanged(int mode) {}
     }
 
@@ -245,7 +243,6 @@ public final class SettingsPage implements TvUi.Layer {
         } else {
             out.add(new Row("quality", R_ROW, "high_quality", "清晰度", qualityValue(), this::expandQuality));
         }
-        out.add(new Row("dual", R_ROW, "layers", "双播放器", dualPlayer() ? "开" : "关", this::toggleDualPlayer));
         if (feedRow) out.add(new Row("feed", R_ROW, "explore", "推荐方向", feedLabel(feedMode()), this::cycleFeedMode));
         out.add(new Row("sep", R_SEP, null, null, null, null));
         NativeAccount.State account = NativeAccount.read(activity);
@@ -439,15 +436,6 @@ public final class SettingsPage implements TvUi.Layer {
         emit(l -> l.onCleanChanged(next));
     }
 
-    private void toggleDualPlayer() {
-        boolean next = !dualPlayer();
-        try {
-            InlineDualPlayer.setEnabled(activity, next);
-            host.hint(next ? "双播放器已开启" : "已切回原版单播放器");
-            emit(l -> l.onDualPlayerChanged(next));
-        } catch (Throwable failure) { host.hint("双播放器设置没有生效"); }
-    }
-
     private void cycleFeedMode() {
         int current = feedMode();
         int next = current == FeedModes.MIXED ? FeedModes.LANDSCAPE : current == FeedModes.LANDSCAPE ? FeedModes.PORTRAIT : FeedModes.MIXED;
@@ -512,10 +500,6 @@ public final class SettingsPage implements TvUi.Layer {
 
     private boolean crop() {
         try { return PlaybackLayout.isCrop(activity); } catch (Throwable unavailable) { return false; }
-    }
-
-    private boolean dualPlayer() {
-        try { return InlineDualPlayer.isEnabled(activity); } catch (Throwable unavailable) { return false; }
     }
 
     private int feedMode() {

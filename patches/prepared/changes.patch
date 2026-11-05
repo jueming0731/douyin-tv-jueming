@@ -3645,7 +3645,9 @@
 -
 -    if-nez p1, :cond_0
 -
--    return-void
++    .locals 0
++    invoke-static {p1, p2, p3}, Lorg/tv/douyin/patch/PlaybackLayout;->resize(Landroid/view/View;II)V
+     return-void
 -
 -    .line 1
 -    :cond_0
@@ -3817,9 +3819,7 @@
 -    .line 14
 -    invoke-virtual {p1, p2}, Landroid/view/View;->setRotation(F)V
 -
-+    .locals 0
-+    invoke-static {p1, p2, p3}, Lorg/tv/douyin/patch/PlaybackLayout;->resize(Landroid/view/View;II)V
-     return-void
+-    return-void
 -
 -    .line 15
 -    :cond_4
@@ -3833,22 +3833,6 @@
  .end method
  
  .method public final Y(ZZ)V
-@@ -2406,6 +2222,15 @@
- 
-     :cond_5
-     :goto_2
-+    # TV_INLINE_TEXTURE: in-process dual playback renders behind the page; keep native TextureView mode.
-+    iget-boolean p2, p0, Lcom/ss/android/ugc/aweme/feed/adapter/VideoControlViewHolder;->n:Z
-+
-+    invoke-static {p2}, Lorg/tv/douyin/patch/InlineDualPlayer;->useSurfaceView(Z)Z
-+
-+    move-result p2
-+
-+    iput-boolean p2, p0, Lcom/ss/android/ugc/aweme/feed/adapter/VideoControlViewHolder;->n:Z
-+
-     const-string/jumbo p2, "bind useSurfaceView : "
- 
-     .line 22
 --- a/smali_classes4/com/ss/android/ugc/aweme/feed/adapter/VideoViewHolder.smali
 +++ b/smali_classes4/com/ss/android/ugc/aweme/feed/adapter/VideoViewHolder.smali
 @@ -3269,6 +3269,13 @@

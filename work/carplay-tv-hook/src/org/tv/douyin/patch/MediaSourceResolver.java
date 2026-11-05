@@ -126,23 +126,7 @@ public final class MediaSourceResolver {
         }
     }
 
-    /** In-process playback that may replace native w() after the original gate allows a start. */
-    interface PlayInterceptor {
-        /** A prepared next item may bypass the supplemental-source wait; its source is already selected. */
-        boolean prepared(Object aweme);
-        boolean intercept(Object manager,Object aweme,int position,String attach,float speed);
-        void nativeStop(String attach,String id);
-    }
-    static volatile PlayInterceptor playInterceptor;
-    static long currentReadinessScope(){observeReadinessAccount();return readinessEpoch.get();}
-    public static boolean beforePlay(Object manager,Object aweme,int position,String attach,float speed){
-        PlayInterceptor interceptor=playInterceptor;
-        try{if(interceptor!=null&&interceptor.prepared(aweme)){cancelPendingPlay();if(interceptor.intercept(manager,aweme,position,attach,speed))return true;}}
-        catch(RuntimeException unavailable){/* original gate below */}
-        if(gatePlay(manager,aweme,position,attach,speed))return true;
-        try{return interceptor!=null&&interceptor.intercept(manager,aweme,position,attach,speed);}
-        catch(RuntimeException unavailable){return false;}
-    }
+    public static boolean beforePlay(Object manager,Object aweme,int position,String attach,float speed){return gatePlay(manager,aweme,position,attach,speed);}
     /** Short async gate before native w(): original Play executes once, never again after its first frame. */
     private static boolean gatePlay(Object manager,Object aweme,int position,String attach,float speed){
         if(Boolean.TRUE.equals(nativeReplay.get()))return false;
@@ -169,8 +153,8 @@ public final class MediaSourceResolver {
     public static boolean hasPendingPlay(){synchronized(LOCK){return waitingPlay!=null;}}
     public static boolean pendingPaused(){synchronized(LOCK){return waitingPlay!=null&&waitingPlay.paused;}}
     public static void cancelPendingPlay(){synchronized(LOCK){PendingPlay p=waitingPlay;waitingPlay=null;playSequence++;if(p!=null&&p.timeout!=null)main().removeCallbacks(p.timeout);}}
-    /** Native stop may reference an old holder. Only cancel the matching pending item/scene. */
-    public static void onNativeStop(String attach,String id){PlayInterceptor interceptor=playInterceptor;if(interceptor!=null)try{interceptor.nativeStop(attach,id);}catch(RuntimeException ignored){}NativeRequestGuard.cancelCurrent(attach,id);synchronized(LOCK){PendingPlay p=waitingPlay;if(p!=null&&(attach==null||attach.isEmpty()||attach.equals(p.attach))&&(id==null||id.isEmpty()||id.equals(p.id)))cancelPendingPlay();RefreshRequest r=refreshing;if(r!=null&&(attach==null||attach.isEmpty()||attach.equals(r.attach))&&(id==null||id.isEmpty()||id.equals(r.id)))cancelRefreshLocked();}}
+    /** Native stop may reference an old holder. Only cancel the matching pending item. */
+    public static void onNativeStop(String attach,String id){NativeRequestGuard.cancelCurrent(attach,id);synchronized(LOCK){PendingPlay p=waitingPlay;if(p!=null&&(attach==null||attach.isEmpty()||attach.equals(p.attach))&&(id==null||id.isEmpty()||id.equals(p.id)))cancelPendingPlay();RefreshRequest r=refreshing;if(r!=null&&(attach==null||attach.isEmpty()||attach.equals(r.attach))&&(id==null||id.isEmpty()||id.equals(r.id)))cancelRefreshLocked();}}
     public static void invalidateWindow(){NativeRequestGuard.cancelCurrent();cancelPendingPlay();synchronized(LOCK){readinessEpoch.incrementAndGet();cancelRefreshLocked();generation++;currentVideo.clear();currentId=null;currentReady=false;readySession=-1;visibleWindow=null;batches.clear();desired.clear();pending.clear();if(active!=null)active.cancel(true);}NativePreload.cancel();QualityPolicy.invalidatePlaybackSnapshot();}
     public static void qualityChanged(){NativeRequestGuard.onQualityChanged();NativePreload.cancel();PendingPlay p;boolean automatic=QualityPolicy.getQuality(null)==QualityPolicy.AUTO;synchronized(LOCK){qualityRevision++;readinessEpoch.incrementAndGet();if(active!=null&&"readiness".equals(active.phase)){active.readinessAborted=true;active.cancelCall();}cancelRefreshLocked();p=waitingPlay;if(automatic)clearSourceRequests();}if(p!=null&&automatic)main().post(()->finishPlay(p,false));else if(!automatic)prefetchNextMedia();}
 
@@ -254,87 +238,6 @@ public final class MediaSourceResolver {
         QualityPolicy.SelectionDiagnostics value=QualityPolicy.diagnosticsFor(video);
         if(value==null||value.requestedTarget!=target||value.selected==null||!("selected".equals(value.result)||"selected_primary".equals(value.result)))return false;
         return Math.min(value.selected.width,value.selected.height)==target;
-    }
-
-    /** The ACCOUNT's own native playback (cookies, native transport) may play private and
-     * friends-only works like the original player does; only removed items stop it. The privacy
-     * restriction ({@link #restricted}) still keeps anonymous supplements away from private items. */
-    static boolean restrictedForPlayer(Object aweme){return aweme==null||removed(aweme);}
-    private static boolean removed(Object aweme){
-        try{Object type=invoke(aweme,"getAwemeType");if(type instanceof Number&&((Number)type).intValue()<0)return true;}catch(Exception ignored){}
-        try{Object status=invoke(aweme,"getStatus");return status!=null&&Boolean.TRUE.equals(invoke(status,"isDelete"));}catch(Exception ignored){return false;}
-    }
-    /** The dual player shows {@code aweme}: the same "playing now" record native playback keeps, so
-     * feed page loads keep the current row's lookups instead of retargeting (no requests here). */
-    static void noteForeground(Object aweme){
-        Original source=original(aweme);if(source==null)return;Object video=source.video.get();if(video==null)return;
-        synchronized(LOCK){if(currentVideo.get()!=video||!source.id.equals(currentId)){generation++;currentVideo=new WeakReference<>(video);currentId=source.id;}originals.put(video,source.id);originalAwemes.put(video,new WeakReference<>(aweme));}
-    }
-    static NativePlaybackSource nativePlayerSource(Object aweme,long scope)throws Exception{
-        if(Looper.myLooper()!=Looper.getMainLooper()||restrictedForPlayer(aweme)||!isReadinessScope(scope))return null;
-        Object video=invoke(aweme,"getVideo");if(video==null)return null;Object address=QualityPolicy.selectAddress(video);
-        // No selection at the chosen quality (capability filter, play_addr-only item, selection
-        // error): the shipped choice, exactly what the original player would play.
-        if(address==null)address=invoke(video,"getProperPlayAddr");
-        return address==null?null:new NativePlaybackSource(aweme,video,address,scope);
-    }
-    static List<NativePlaybackSource> beginNativePlayerWindow(Object pager){
-        List<NativePlaybackSource> before=nativePlaybackWindow(pager);if(before.isEmpty())return before;
-        Object expected=before.get(0).aweme;
-        invalidateWindow(); // Stop former preloads, then bind NEW inputs to the new scope.
-        List<NativePlaybackSource> after=nativePlaybackWindow(pager);
-        return !after.isEmpty()&&after.get(0).aweme==expected?after:java.util.Collections.emptyList();
-    }
-    /** Same-process source window, including ORIGINAL/AUTO models. No header export or API replacement. */
-    static List<NativePlaybackSource> nativePlaybackWindow(Object pager){
-        ArrayList<NativePlaybackSource> result=new ArrayList<>();
-        try{
-            if(pager==null||Looper.myLooper()!=Looper.getMainLooper()||!observeReadinessAccount()||!"androidx.viewpager2.widget.ViewPager2".equals(pager.getClass().getName()))return result;
-            Object adapter=invoke(pager,"getAdapter");Class<?> type=Class.forName("f.b.a.a.a.d.g.n");
-            if(adapter==null||!type.isInstance(adapter)||type.getField("b").get(adapter)!=pager)return result;
-            Object raw=type.getField("a").get(adapter);if(!(raw instanceof List))return result;
-            List<?> rows=(List<?>)raw;int index=((Number)invoke(pager,"getCurrentItem")).intValue();
-            if(index<0||index>=rows.size()||rows.get(index)!=Class.forName("f.b.a.a.a.q0.e.o").getField("b").get(null))return result;
-            long scope=readinessEpoch.get();
-            for(int n=index;n<rows.size()&&result.size()<3;n++){
-                NativePlaybackSource source=nativePlayerSource(rows.get(n),scope);if(source==null)break;result.add(source);
-            }
-        }catch(Exception unavailable){/* Preserve the original player when the first row is unavailable. */}
-        return result;
-    }
-
-    /** Snapshot current and contiguous next native rows; no new feed, network request or account export. */
-    static List<PublicPlaybackSource> publicPlaybackWindow(Object pager)throws ReflectiveOperationException {
-        ArrayList<PublicPlaybackSource> result=new ArrayList<>();
-        try {
-            if(Looper.myLooper()!=Looper.getMainLooper()||!"androidx.viewpager2.widget.ViewPager2".equals(pager.getClass().getName()))return result;
-            Object adapter=invoke(pager,"getAdapter");Class<?> type=Class.forName("f.b.a.a.a.d.g.n");
-            if(adapter==null||!type.isInstance(adapter)||type.getField("b").get(adapter)!=pager)return result;
-            Object raw=type.getField("a").get(adapter);if(!(raw instanceof List))return result;
-            List<?> rows=(List<?>)raw;int index=((Number)invoke(pager,"getCurrentItem")).intValue();
-            Object current=Class.forName("f.b.a.a.a.q0.e.o").getField("b").get(null);
-            if(index<0||index>=rows.size()||rows.get(index)!=current)return result;
-            for(int n=index;n<rows.size()&&result.size()<3;n++){
-                Object aweme=rows.get(n);if(restricted(aweme))break;
-                Object video=invoke(aweme,"getVideo"),address=QualityPolicy.selectAddress(video);
-                // Provenance comes from the existing resolver, never from URI shape or a caller flag.
-                if(address==null||!QualityPolicy.isSupplementAddress(address)||!"URL_MP4".equals(String.valueOf(invoke(address,"getSourceType"))))break;
-                long expires=address.getClass().getField("cdnUrlExpired").getLong(address);
-                if(expires<=System.currentTimeMillis()/1000L)break;
-                Object list=invoke(address,"getUrlList");if(!(list instanceof List))break;
-                ArrayList<String> urls=new ArrayList<>();for(Object value:(List<?>)list){
-                    if(value instanceof String&&!urls.contains(value))try{
-                        new PublicPlaybackSource(String.valueOf(invoke(aweme,"getAid")),java.util.Collections.singletonList((String)value),expires,"",0,0,0);
-                        urls.add((String)value);
-                    }catch(IllegalArgumentException notDirect){}if(urls.size()==2)break;
-                }
-                if(urls.isEmpty())break;
-                QualityPolicy.SelectionDiagnostics d=QualityPolicy.diagnosticsFor(video);QualityPolicy.SourceInfo info=d==null?null:d.selected;
-                result.add(new PublicPlaybackSource(String.valueOf(invoke(aweme,"getAid")),urls,expires,
-                    info==null?"":info.hevc?"video/hevc":"video/avc",info==null?0:info.width,info==null?0:info.height,info==null?0:info.fps));
-            }
-        }catch(Exception unavailable){/* An incomplete candidate ends the contiguous window. */}
-        return result;
     }
 
     /** Registration only: no network work, mutation, filtering, or reordering of the original feed. */

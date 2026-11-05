@@ -10,7 +10,7 @@ import org.robolectric.*;
 import org.robolectric.annotation.*;
 import static org.junit.Assert.*;
 
-/** Cover capture used to precompute the dual player's ambience/poster and the grid backdrop. */
+/** Cover capture used for the grid backdrop. */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=30,manifest=Config.NONE,qualifiers="w1920dp-h1080dp-land-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)

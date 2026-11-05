@@ -71,8 +71,8 @@ import java.util.WeakHashMap;
  * working), and the native pause UI byv 0x7f0a105f (VideoViewHolder.pauseContainer, holding mIvPlay
  * 0x7f0a0ac6 and the car voice-guide list 0x7f0a1068) is forced GONE. This is enforced in a window
  * pre-draw listener as well as on every refresh, because the native holder animates
- * mWidgetContainer's alpha (VideoViewHolder a0()/b0()) and InlineDualPlayer.nativeUi sets the pause
- * container VISIBLE on pause. {@link #release()} restores what was changed. Raw ads keep their native
+ * mWidgetContainer's alpha (VideoViewHolder a0()/b0()) and sets the pause container VISIBLE on
+ * pause. {@link #release()} restores what was changed. Raw ads keep their native
  * info overlay (ad disclosure) and get no rail/caption from us.
  *
  * <p>Native facts used (verified in work/carplay-tv-patch smali / res):

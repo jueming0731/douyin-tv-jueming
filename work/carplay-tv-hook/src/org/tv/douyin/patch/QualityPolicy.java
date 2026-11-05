@@ -78,32 +78,15 @@ public final class QualityPolicy {
             finally{synchronized(snapshotLock){if(snapshotRequest==this)snapshotRequest=null;}}
         }
     }
-    /** In-process dual playback owns the visible feed item; native controls stay untouched otherwise. */
-    interface PlaybackDelegate {
-        boolean owns();
-        PlaybackSnapshot snapshot();
-        boolean paused();
-        boolean toggle();
-        /** Pause only; never retries a failed row or starts playback. */
-        default boolean pause(){ return !paused() && toggle(); }
-        boolean seekBy(int deltaMs);
-        boolean seekTo(int millis);
-        boolean reloadQuality();
-        String technicalInfo();
-        /** Numbers of what is on screen now; null when nothing plays. */
-        default LiveStats liveStats(){ return null; }
-    }
-
     /**
-     * What is actually playing, for the panel footer: decoded size, bitrate, frame rate (rendered per
-     * second while playing, else the stream's own rate), codec, where the source came from and frames
-     * the decoder dropped. Unknown numbers are <= 0, unknown strings null.
+     * What is actually playing, for the panel footer: decoded size, bitrate and frame rate of the
+     * selected stream, codec, and frames dropped when known. Unknown numbers are <= 0, unknown strings null.
      */
     public static final class LiveStats {
         public final int width,height,bitsPerSecond,dropped;public final float frameRate;
-        public final String codec,origin;
-        public LiveStats(int width,int height,int bitsPerSecond,float frameRate,String codec,String origin,int dropped){
-            this.width=width;this.height=height;this.bitsPerSecond=bitsPerSecond;this.frameRate=frameRate;this.codec=codec;this.origin=origin;this.dropped=dropped;}
+        public final String codec;
+        public LiveStats(int width,int height,int bitsPerSecond,float frameRate,String codec,int dropped){
+            this.width=width;this.height=height;this.bitsPerSecond=bitsPerSecond;this.frameRate=frameRate;this.codec=codec;this.dropped=dropped;}
         /** "1920×1080 · 4.2 Mbps · 30 fps", unknown parts as "—". */
         public String primary(){
             String size=width>0&&height>0?width+"×"+height:"—";
@@ -119,26 +102,17 @@ public final class QualityPolicy {
             return b.toString();
         }
     }
-    static String codecName(String mime,boolean hevcHint){
-        if(mime==null)return hevcHint?"H.265":null;
-        switch(mime){case "video/hevc":return "H.265";case "video/avc":return "H.264";case "video/x-vnd.on2.vp9":return "VP9";case "video/av01":return "AV1";default:return mime.startsWith("video/")?mime.substring(6).toUpperCase(Locale.ROOT):mime;}
-    }
-    /** Live numbers of the current playback (dual player or the original player). Main thread. */
+    /** Live numbers of the original player's current video: decoded size, the selected stream's bitrate/fps/codec. Main thread. */
     public static LiveStats liveStats(){
-        PlaybackDelegate inline=owner();if(inline!=null)return inline.liveStats();
         Object video=playingVideo.get();if(video==null)return null;
         SelectionDiagnostics d=diagnosticsFor(video);SourceInfo source=d==null?null:d.selected;
-        boolean supplement;synchronized(videoDiagnostics){WeakReference<Object> owner=selectedModels.get(video);Object model=owner==null?null:owner.get();supplement=model!=null&&model!=video;}
         return new LiveStats(decodedWidth,decodedHeight,source==null?0:source.bitsPerSecond,source==null?0:source.fps,
-                source==null?null:source.hevc?"H.265":"H.264",(source==null?"原生源":supplement?"补源":"原生源")+" · 原生播放器",0);
+                source==null?null:source.hevc?"H.265":"H.264",0);
     }
-    static volatile PlaybackDelegate delegate;
-    private static PlaybackDelegate owner(){PlaybackDelegate d=delegate;try{return d!=null&&d.owns()?d:null;}catch(RuntimeException ignored){return null;}}
     static boolean consumePendingPause(Object aweme){try{String expected=pendingPauseAid;if(expected!=null&&expected.equals(String.valueOf(call(aweme,"getAid")))){pendingPauseAid=null;return true;}}catch(Exception ignored){}return false;}
     /** At most one pending sample on the EXISTING native player Handler, on demand at most 4 Hz.
      * No polling thread/timer, synthetic progress, blocking wrapper call or paused-state shortcut. */
     public static PlaybackSnapshot playbackSnapshot(){
-        PlaybackDelegate inline=owner();if(inline!=null)return inline.snapshot();
         synchronized(snapshotLock){
             try{
                 Object video=playingVideo.get(),owner=playingDecoder.get();long session=playbackSession;
@@ -163,7 +137,6 @@ public final class QualityPolicy {
     /** Visibility never triggers a source restart; late supplements are only for future starts. */
     public static void setSourceUpgradeVisible(boolean visible){sourceUpgradeVisible=visible;}
     public static String technicalInfo(){
-        PlaybackDelegate inline=owner();if(inline!=null)return inline.technicalInfo();
         SelectionDiagnostics value=currentDiagnostics();SourceInfo source=value==null?null:value.selected;
         String size=decodedWidth>0&&decodedHeight>0?decodedWidth+"×"+decodedHeight:"—";
         String fps=source!=null&&source.fps>0?source.fps+" fps":"— fps";
@@ -612,12 +585,12 @@ public final class QualityPolicy {
             }
         }catch(Exception unavailable){log("seek unavailable",unavailable);return Boolean.FALSE;}
     }
-    public static boolean seekBy(int deltaMs){PlaybackDelegate inline=owner();if(inline!=null)return inline.seekBy(deltaMs);Boolean queued=seekOnNativeThread(false,deltaMs);return queued!=null?queued:seekTo((int)Math.max(0,Math.min((long)Integer.MAX_VALUE,(long)position()+deltaMs)));}
-    public static boolean seekTo(int millis){PlaybackDelegate inline=owner();if(inline!=null)return inline.seekTo(millis);Boolean queued=seekOnNativeThread(true,millis);if(queued!=null)return queued;try{int duration=duration();int target=Math.max(0,duration>0?Math.min(duration,millis):millis);Object player=activePlayer();if(player==null)return false;player.getClass().getMethod("seekTo",int.class).invoke(player,target);return true;}catch(Throwable error){log("seek unavailable",error);return false;}}
+    public static boolean seekBy(int deltaMs){Boolean queued=seekOnNativeThread(false,deltaMs);return queued!=null?queued:seekTo((int)Math.max(0,Math.min((long)Integer.MAX_VALUE,(long)position()+deltaMs)));}
+    public static boolean seekTo(int millis){Boolean queued=seekOnNativeThread(true,millis);if(queued!=null)return queued;try{int duration=duration();int target=Math.max(0,duration>0?Math.min(duration,millis):millis);Object player=activePlayer();if(player==null)return false;player.getClass().getMethod("seekTo",int.class).invoke(player,target);return true;}catch(Throwable error){log("seek unavailable",error);return false;}}
     /** Pause without side effects: no retry of a failed in-process row, no start when already paused. */
-    public static boolean pausePlayback(){PlaybackDelegate inline=owner();if(inline!=null)return inline.pause();return !isPaused()&&togglePlayback();}
-    public static boolean isPaused(){PlaybackDelegate inline=owner();if(inline!=null)return inline.paused();if(MediaSourceResolver.hasPendingPlay())return MediaSourceResolver.pendingPaused();try{Class<?> c=Class.forName(MANAGER);return Boolean.TRUE.equals(c.getMethod("j").invoke(c.getField("p").get(null)));}catch(Throwable ignored){return false;}}
-    public static boolean togglePlayback(){PlaybackDelegate inline=owner();if(inline!=null)return inline.toggle();if(MediaSourceResolver.togglePendingPlayback())return true;try{Class<?> c=Class.forName(MANAGER);Object aweme=c.getField("b").get(null);if(aweme==null)return false;Object manager=c.getField("p").get(null);pendingPauseAid=null;c.getMethod("c",aweme.getClass(),int.class).invoke(manager,aweme,position());return true;}catch(Throwable error){log("play toggle unavailable",error);return false;}}
+    public static boolean pausePlayback(){return !isPaused()&&togglePlayback();}
+    public static boolean isPaused(){if(MediaSourceResolver.hasPendingPlay())return MediaSourceResolver.pendingPaused();try{Class<?> c=Class.forName(MANAGER);return Boolean.TRUE.equals(c.getMethod("j").invoke(c.getField("p").get(null)));}catch(Throwable ignored){return false;}}
+    public static boolean togglePlayback(){if(MediaSourceResolver.togglePendingPlayback())return true;try{Class<?> c=Class.forName(MANAGER);Object aweme=c.getField("b").get(null);if(aweme==null)return false;Object manager=c.getField("p").get(null);pendingPauseAid=null;c.getMethod("c",aweme.getClass(),int.class).invoke(manager,aweme,position());return true;}catch(Throwable error){log("play toggle unavailable",error);return false;}}
     /** Call on the UI thread after setQuality. Native Playing/Paused must Stop before accepting Play. */
     static void clearAutomaticSelection(Object aweme)throws Exception{
         Object video=call(aweme,"getVideo");if(video==null)return;
@@ -625,7 +598,6 @@ public final class QualityPolicy {
         synchronized(videoDiagnostics){SelectionDiagnostics old=videoDiagnostics.get(video);if(old!=null)videoDiagnostics.put(video,new SelectionDiagnostics(AUTO,old.returnedCount,old.supportedCount,old.rejectedCodec,old.rejectedAddress,old.rejectedCapability,old.maxReturnedAvc,old.maxReturnedHevc,old.maxSupportedAvc,old.maxSupportedHevc,null,old.actual,"original_auto",old.session));}
     }
     public static boolean applyCurrentQuality(){
-        PlaybackDelegate inline=owner();if(inline!=null)return inline.reloadQuality();
         if(MediaSourceResolver.hasPendingPlay())return true; // queued initial Play will select the newly chosen target
         try{if(Looper.myLooper()!=Looper.getMainLooper())return false;Class<?> c=Class.forName(MANAGER);Object manager=c.getField("p").get(null),aweme=c.getField("b").get(null);if(aweme==null)return false;
             boolean paused=isPaused();String aid=String.valueOf(call(aweme,"getAid"));pendingPauseAid=paused?aid:null;

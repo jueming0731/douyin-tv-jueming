@@ -67,7 +67,7 @@ public class V5PlaybackPreviewTest {
   assertFalse("the native 更多 (share) is not part of the column",shows(decor,"更多"));
   save("v5-playback.png");
   pause(true);save("v5-paused.png");pause(false);
-  TvControlsRegressionTest.PlaybackProbe.stats=new QualityPolicy.LiveStats(1920,1080,4230000,29.97f,"H.265","补源 · 双播放器",3);
+  TvControlsRegressionTest.PlaybackProbe.stats=new QualityPolicy.LiveStats(1920,1080,4230000,29.97f,"H.265",3);
   press(KeyEvent.KEYCODE_MENU);
   View footer=decor.findViewWithTag("panel-stats");assertNotNull("panel footer",footer);
   assertEquals("the panel footer shows what is actually playing","1920×1080 · 4.2 Mbps · 29.97 fps",""+((TextView)footer).getText());assertTrue(footer.isShown());
@@ -75,8 +75,8 @@ public class V5PlaybackPreviewTest {
   ScrollView list=firstShown(decor,ScrollView.class);assertNotNull(list);
   assertTrue("long lists (comments) never paint outside their band",list.getClipChildren()&&list.getClipToPadding());
   assertTrue("and nothing paints past the sheet's edge",((View)list.getParent()).getClipToOutline());
-  assertEquals("unknown numbers read as dashes","— · — Mbps · — fps",new QualityPolicy.LiveStats(0,0,0,0,null,null,0).primary());
-  assertEquals("720×1280 · 980 kbps · 30 fps",new QualityPolicy.LiveStats(720,1280,980000,30f,"H.264",null,0).primary());
+  assertEquals("unknown numbers read as dashes","— · — Mbps · — fps",new QualityPolicy.LiveStats(0,0,0,0,null,0).primary());
+  assertEquals("720×1280 · 980 kbps · 30 fps",new QualityPolicy.LiveStats(720,1280,980000,30f,"H.264",0).primary());
   save("v5-video-panel.png");
   press(KeyEvent.KEYCODE_BACK);
  }

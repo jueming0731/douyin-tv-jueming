@@ -2,7 +2,6 @@ package org.tv.douyin.patch;
 
 import android.app.Activity;
 import android.content.SharedPreferences;
-import android.graphics.Bitmap;
 import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
@@ -16,7 +15,6 @@ import android.util.Log;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
-import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
@@ -49,7 +47,7 @@ import java.util.WeakHashMap;
  * original super.dispatchKeyEvent runs). CarPlayMainActivity extends AmeSSActivity and both hooks call
  * {@code key} with the same KeyEvent object when the first call returned false; the second call
  * returns the remembered result for that exact event. {@link #feedPager(Activity)} and
- * {@link #hint(Activity, String)} are package helpers for InlineDualPlayer and other classes.
+ * {@link #hint(Activity, String)} are package helpers for other classes.
  *
  * <p>Key model (spec key table). Native consent overlays (PrivacyControls) and blocking native
  * windows come first. Then the TOP layer gets the key; the paired UP of any DOWN that a layer or this
@@ -109,8 +107,7 @@ import java.util.WeakHashMap;
  * only produce short presses (the spec's known shortcoming).</li>
  * <li>Pausing for a full page uses {@link QualityPolicy#togglePlayback}; when the native player
  * restarts by itself on resume behind a page, it is paused again once its position is seen moving.</li>
- * <li>Frame tint comes from the dual player's 32×32 ambient capture, else a 16×9 TextureView
- * readback of the current item; SurfaceView playback has no tint (default blue-grey).</li>
+ * <li>Panels use the default blue-grey tint; there is no frame readback.</li>
  * <li>ModalNavigation is also used for login steps other than the styled QR step (SMS / check-self),
  * because their native buttons are not remote-focusable otherwise.</li>
  * </ul>
@@ -124,7 +121,7 @@ public final class TvControls implements TvUi.Host {
     private static final String VIEW_PAGER2 = "androidx.viewpager2.widget.ViewPager2";
     private static final String OVERLAY_TAG = "carplay-tv-overlay";
     private static final long TICK_MS = 250, LONG_PRESS_MS = 500, HINT_MS = 2500, SEEK_REPEAT_MS = 180;
-    private static final long PAGER_CACHE_MS = 300, TINT_CACHE_MS = 800, LAYOUT_THROTTLE_MS = 250, SUPPRESS_MIN_MS = 500;
+    private static final long PAGER_CACHE_MS = 300, LAYOUT_THROTTLE_MS = 250, SUPPRESS_MIN_MS = 500;
     private static final long NON_FEED_GRACE_MS = 600, FEED_MISSING_MS = 5000, ONLY_PERSON_TTL_MS = 15000;
     private static final Object HOST_OWNER = new Object();
 
@@ -184,8 +181,6 @@ public final class TvControls implements TvUi.Host {
     // caches
     private View pagerCache;
     private long pagerAt;
-    private int tintValue = TvStyle.DEFAULT_TINT;
-    private long tintAt;
     private long lastLayoutPass;
     private boolean layoutPassPosted;
     private long lastSuppressAt;
@@ -195,7 +190,6 @@ public final class TvControls implements TvUi.Host {
     private boolean consent;
     private int coverPos = -1;
     private long lastCoverToggle, nonFeedSince, feedMissingSince, followEnteredAt, followingLoadedAt, followingAskedAt, stackChangedAt;
-    private View tintItem;
     private NativeLists.Source followingSource;
 
     private static final class Consumed {
@@ -289,7 +283,6 @@ public final class TvControls implements TvUi.Host {
         if (activity == null) return;
         installToastHook();
         installLifecycle(activity);
-        try { InlineDualPlayer.install(activity); } catch (Throwable error) { Log.w(TAG, "dual player install failed", error); }
         TvControls controller = controller(activity);
         if (controller != null && controller.closed) controller = null;
         if (active != null && active != controller) active.suspend();
@@ -360,7 +353,7 @@ public final class TvControls implements TvUi.Host {
         if (feedKind()) { PlaybackLayout.setFullscreen(true); ui.post(PlaybackLayout::refitAll); }
         try { activity.getWindow().getDecorView().setSystemUiVisibility(5894); } catch (Throwable ignored) {}
         if (kind == TvActivities.Kind.MAIN && LiveEntry.enteredAt() != 0) LiveEntry.clearEntry();
-        if (wasSuspended) { pagerCache = null; pagerAt = 0; tintAt = 0; }
+        if (wasSuspended) { pagerCache = null; pagerAt = 0; }
         layoutPass();
         ui.removeCallbacks(tick);
         ui.post(tick);
@@ -385,7 +378,6 @@ public final class TvControls implements TvUi.Host {
         if (closed) return;
         boolean current = active == this;
         closed = true;
-        try { InlineDualPlayer.release(activity); } catch (Throwable ignored) {}
         if (current) {
             QualityPolicy.setSourceUpgradeVisible(false);
             MediaSourceResolver.invalidateWindow();
@@ -836,33 +828,8 @@ public final class TvControls implements TvUi.Host {
         } catch (Throwable unavailable) { return false; }
     }
 
-    @Override public int tint() {
-        long now = SystemClock.uptimeMillis();
-        if (now - tintAt < TINT_CACHE_MS) return tintValue;
-        tintAt = now;
-        int value = TvStyle.DEFAULT_TINT;
-        try { value = InlineDualPlayer.frameTint(activity); } catch (Throwable ignored) {}
-        if (value != TvStyle.DEFAULT_TINT) { tintItem = null; tintValue = value; return value; }
-        // No TextureView.getBitmap readback here: it stalls the GPU pipeline that draws the video.
-        tintItem = null; tintValue = TvStyle.DEFAULT_TINT;
-        return tintValue;
-    }
-
-    /** 16×9 readback of the item's native TextureView (dh4); default tint when unavailable. */
-    private static int textureTint(View item) {
-        if (item == null) return TvStyle.DEFAULT_TINT;
-        Bitmap bitmap = null;
-        try {
-            View texture = item.findViewById(TEXTURE_ID);
-            if (!(texture instanceof TextureView) || !((TextureView) texture).isAvailable()) return TvStyle.DEFAULT_TINT;
-            bitmap = ((TextureView) texture).getBitmap(16, 9);
-            return bitmap == null ? TvStyle.DEFAULT_TINT : TvStyle.tintFrom(bitmap);
-        } catch (Throwable unavailable) {
-            return TvStyle.DEFAULT_TINT;
-        } finally {
-            if (bitmap != null) { try { bitmap.recycle(); } catch (Throwable ignored) {} }
-        }
-    }
+    /** Panels use the default tint: no TextureView readback (it stalls the GPU pipeline that draws the video). */
+    @Override public int tint() { return TvStyle.DEFAULT_TINT; }
 
     private static View itemView(View pager) {
         Object holder = FullscreenHud.currentHolder(pager);
