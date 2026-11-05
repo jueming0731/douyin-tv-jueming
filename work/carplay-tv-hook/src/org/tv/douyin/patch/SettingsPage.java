@@ -564,8 +564,16 @@ public final class SettingsPage implements TvUi.Layer {
             PackageManager pm = context.getPackageManager();
             PackageInfo info = Build.VERSION.SDK_INT >= 33 ? Api33.packageInfo(pm, context.getPackageName())
                     : pm.getPackageInfo(context.getPackageName(), 0);
-            return info == null || info.versionName == null ? "" : info.versionName;
+            String name = info == null || info.versionName == null ? "" : info.versionName;
+            String stamp = buildStamp();
+            return stamp.isEmpty() ? name : name + " · 构建 " + stamp;
         } catch (Throwable unavailable) { return ""; }
+    }
+
+    /** "commit MM-dd HH:mm" written by build-offline.sh (every build shares one versionName); "" in tests. */
+    public static String buildStamp() {
+        try { Object id = Class.forName("org.tv.douyin.patch.BuildStamp").getField("ID").get(null); return id instanceof String ? (String) id : ""; }
+        catch (Throwable notBuilt) { return ""; }
     }
 
     /** Kept apart so older runtimes never resolve the API 33 PackageInfoFlags class. */

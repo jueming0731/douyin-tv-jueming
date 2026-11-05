@@ -140,11 +140,42 @@ public final class FullscreenHud {
     /** Where the native drawables come from; a seam so previews can supply them off-device. */
     interface IconSource { Drawable get(Context c, String name); }
     static IconSource icons = new IconSource() {
-        @Override public Drawable get(Context c, String name) {
-            int id = c.getResources().getIdentifier(name, "drawable", c.getPackageName());
-            return id == 0 ? null : c.getResources().getDrawable(id, c.getTheme());
-        }
+        @Override public Drawable get(Context c, String name) { return loadNative(c, name); }
     };
+
+    private static final Map<String, android.graphics.Bitmap> APK_ICONS = new HashMap<>();
+
+    /**
+     * A native drawable by its resource name, through three routes so a device that refuses one
+     * still gets the original icons: (1) the resource table by name, (2) the id the name carries,
+     * only when the table agrees that id has this name, (3) the image file itself inside the
+     * installed APK (res/drawable-xxhdpi/&lt;name&gt;.webp). Null only when all three fail.
+     */
+    static Drawable loadNative(Context c, String name) {
+        android.content.res.Resources res = c.getResources();
+        try {
+            int id = res.getIdentifier(name, "drawable", c.getPackageName());
+            if (id != 0) { Drawable d = res.getDrawable(id, c.getTheme()); if (d != null) return d; }
+        } catch (Throwable byName) { android.util.Log.w("CarplayTV", "native icon by name failed " + name + " " + byName); }
+        try {
+            int at = name.lastIndexOf("0x");
+            int id = at < 0 ? 0 : (int) Long.parseLong(name.substring(at + 2), 16);
+            if (id != 0 && name.equals(res.getResourceEntryName(id))) { Drawable d = res.getDrawable(id, c.getTheme()); if (d != null) return d; }
+        } catch (Throwable byId) { /* not this app's table (tests) or unreadable */ }
+        android.graphics.Bitmap bitmap;
+        synchronized (APK_ICONS) {
+            bitmap = APK_ICONS.get(name);
+            if (bitmap == null && !APK_ICONS.containsKey(name)) {
+                try (java.util.zip.ZipFile apk = new java.util.zip.ZipFile(c.getPackageCodePath())) {
+                    java.util.zip.ZipEntry entry = apk.getEntry("res/drawable-xxhdpi/" + name + ".webp");
+                    if (entry != null) try (java.io.InputStream in = apk.getInputStream(entry)) { bitmap = android.graphics.BitmapFactory.decodeStream(in); }
+                } catch (Throwable fromApk) { bitmap = null; }
+                APK_ICONS.put(name, bitmap);
+                android.util.Log.i("CarplayTV", "native icon " + name + (bitmap != null ? " read from the APK" : " unavailable"));
+            }
+        }
+        return bitmap == null ? null : new android.graphics.drawable.BitmapDrawable(res, bitmap);
+    }
     private Drawable nativeIcon(String name) {
         try { return icons.get(activity, name); } catch (Throwable missing) { return null; }
     }

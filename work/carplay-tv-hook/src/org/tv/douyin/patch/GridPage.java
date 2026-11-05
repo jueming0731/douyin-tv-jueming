@@ -133,7 +133,7 @@ public final class GridPage implements TvUi.Layer {
     private ViewTreeObserver observed;
 
     // geometry
-    private final int cardW, imageH, titleH, gap, rowH, listPadTop, avatarSize;
+    private final int cardW, imageH, titleH, gap, rowGap, rowH, listPadTop, avatarSize;
 
     // =====================================================================================
     // Factories
@@ -318,12 +318,13 @@ public final class GridPage implements TvUi.Layer {
         int content = px(1920 - 2 * TvStyle.SAFE_X);
         cardW = Math.max(1, (content - (COLUMNS - 1) * gap) / COLUMNS);
         imageH = Math.round(cardW * 4f / 3f);
-        // Two full lines of card text (font metrics, not the nominal size) plus their spacing, so the
-        // second line is never clipped by the next row.
-        android.graphics.Paint metrics = new android.graphics.Paint();
-        metrics.setTextSize(px(TvStyle.TEXT_BODY));
-        android.graphics.Paint.FontMetricsInt fm = metrics.getFontMetricsInt();
-        titleH = 2 * (fm.bottom - fm.top) + px(7) + px(6);
+        // The card text area is measured with the device's own fonts (Chinese glyphs come from a
+        // fallback font whose lines are taller than the Latin metrics), so neither two title lines nor
+        // name + room title are ever clipped by the next row.
+        titleH = Math.max(textHeight(c, "国Ag\n国Ag", TvStyle.TEXT_BODY, 2, px(7)),
+                textHeight(c, "国Ag", TvStyle.TEXT_BODY, 1, 0) + px(6) + textHeight(c, "国Ag", TvStyle.TEXT_BODY - 2, 1, 0)) + px(8);
+        // Rows get more air than columns: the focused card grows 10% and must not touch the row below.
+        rowGap = px(48);
         rowH = imageH + px(10) + titleH;
         listPadTop = px(26);
         avatarSize = px(96);
@@ -886,7 +887,7 @@ public final class GridPage implements TvUi.Layer {
         RowHolder holder = new RowHolder();
         LinearLayout row = TvStyle.line(c);
         row.setGravity(Gravity.TOP);
-        row.setLayoutParams(new AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, rowH + gap));
+        row.setLayoutParams(new AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, rowH + rowGap));
         for (int col = 0; col < COLUMNS; col++) {
             CardHolder h = new CardHolder();
             h.card = TvStyle.column(c);
@@ -977,5 +978,14 @@ public final class GridPage implements TvUi.Layer {
     }
 
     private static int rows(int n) { return (n + COLUMNS - 1) / COLUMNS; }
+
+    /** Height of {@code lines} lines of {@code sample} as a TextView of this size really lays them out. */
+    private static int textHeight(Context c, String sample, int size, int lines, int spacing) {
+        TextView probe = TvStyle.text(c, sample, size, TvStyle.INK, false);
+        probe.setMaxLines(lines);
+        if (spacing > 0) probe.setLineSpacing(spacing, 1f);
+        probe.measure(View.MeasureSpec.makeMeasureSpec(TvStyle.px(c, 1000), View.MeasureSpec.AT_MOST), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        return probe.getMeasuredHeight();
+    }
     private int px(float v) { return TvStyle.px(c, v); }
 }
