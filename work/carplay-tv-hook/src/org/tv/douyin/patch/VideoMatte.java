@@ -75,7 +75,7 @@ final class VideoMatte extends View {
         rect.set(left, top, left + t.getWidth() * sx, top + t.getHeight() * sy);
         float r = TvStyle.px(getContext(), RADIUS);
         hole.reset();
-        hole.addRoundRect(rect, r, r, Path.Direction.CW);
+        SmoothRect.addPath(hole, rect.left, rect.top, rect.right, rect.bottom, r);
         int save = canvas.save();
         if (Build.VERSION.SDK_INT >= 26) canvas.clipOutPath(hole);
         else canvas.clipPath(hole, Region.Op.DIFFERENCE);

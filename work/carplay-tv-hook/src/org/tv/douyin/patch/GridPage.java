@@ -972,10 +972,7 @@ public final class GridPage implements TvUi.Layer {
     }
 
     private static void clip(View v, final float radius) {
-        v.setOutlineProvider(new ViewOutlineProvider() {
-            @Override public void getOutline(View view, Outline outline) { outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), radius); }
-        });
-        v.setClipToOutline(true);
+        SmoothRect.clip(v, radius);
     }
 
     private static int rows(int n) { return (n + COLUMNS - 1) / COLUMNS; }

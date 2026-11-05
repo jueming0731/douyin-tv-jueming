@@ -679,7 +679,7 @@ public final class LoginPage implements TvUi.Layer {
         TvStyle.row(checkRow, checkFocused, false);
         if (!checkFocused) checkLabel.setTextColor(SUB);
         int ink = checkFocused ? TvStyle.FOCUS_INK : TvStyle.INK;
-        GradientDrawable box = TvStyle.round(context, consent ? ink : 0x00000000, 8);
+        SmoothRect box = TvStyle.round(context, consent ? ink : 0x00000000, 8);
         box.setStroke(TvStyle.px(context, 3), ink);
         checkBox.setBackground(box);
         checkIcon.setTextColor(checkFocused ? TvStyle.FOCUS_FILL : TvStyle.FOCUS_INK);

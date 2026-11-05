@@ -696,7 +696,7 @@ public final class InlineDualPlayer implements Factory, AsyncHost, NativeExoSlot
                 // v5 pill: 62% dark glass, hairline, 28px white text (TvStyle tokens), centred.
                 status = TvStyle.text(activity, "", 28, TvStyle.INK, false);
                 status.setGravity(android.view.Gravity.CENTER);
-                android.graphics.drawable.GradientDrawable bg = TvStyle.round(activity, 0x9e141720, 28);
+                SmoothRect bg = TvStyle.round(activity, 0x9e141720, 28);
                 bg.setStroke(Math.max(1, TvStyle.px(activity, 1.5f)), 0x1fffffff);
                 status.setBackground(bg);
                 status.setPadding(TvStyle.px(activity, 36), TvStyle.px(activity, 20), TvStyle.px(activity, 36), TvStyle.px(activity, 20));

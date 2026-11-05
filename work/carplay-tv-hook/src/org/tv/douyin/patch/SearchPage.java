@@ -342,7 +342,7 @@ public final class SearchPage implements TvUi.Layer {
 
     private void buildKeyboard() {
         FrameLayout box = new FrameLayout(c);
-        GradientDrawable boxBg = TvStyle.round(c, 0x14ffffff, 16);
+        SmoothRect boxBg = TvStyle.round(c, 0x14ffffff, 16);
         boxBg.setStroke(Math.max(1, px(1.5f)), 0x17ffffff);
         box.setBackground(boxBg);
         box.setPadding(px(26), 0, px(26), 0);
@@ -654,12 +654,9 @@ public final class SearchPage implements TvUi.Layer {
     }
 
     private void clip(View view, boolean oval, int radius) {
-        final int r = px(radius);
+        if (!oval) { SmoothRect.clip(view, px(radius)); return; }
         view.setOutlineProvider(new ViewOutlineProvider() {
-            @Override public void getOutline(View v, Outline outline) {
-                if (oval) outline.setOval(0, 0, v.getWidth(), v.getHeight());
-                else outline.setRoundRect(0, 0, v.getWidth(), v.getHeight(), r);
-            }
+            @Override public void getOutline(View v, Outline outline) { outline.setOval(0, 0, v.getWidth(), v.getHeight()); }
         });
         view.setClipToOutline(true);
     }
@@ -675,7 +672,7 @@ public final class SearchPage implements TvUi.Layer {
 
     private void styleKey(TextView k, boolean focused, boolean selected) {
         if (k == null) return;
-        GradientDrawable bg = TvStyle.round(c, focused ? TvStyle.FOCUS_FILL : selected ? TvStyle.ROW_SELECTED : 0x0dffffff, 14);
+        SmoothRect bg = TvStyle.round(c, focused ? TvStyle.FOCUS_FILL : selected ? TvStyle.ROW_SELECTED : 0x0dffffff, 14);
         k.setBackground(bg);
         k.setTextColor(focused ? TvStyle.FOCUS_INK : TvStyle.INK);
         float s = focused ? 1.08f : 1f;
@@ -698,7 +695,7 @@ public final class SearchPage implements TvUi.Layer {
             TextView t = tabs[i];
             if (t == null) continue;
             boolean focused = column == COL_RES && resIndex < 0 && i == tab, selected = i == tab;
-            GradientDrawable bg = TvStyle.pill(c, focused ? TvStyle.FOCUS_FILL : selected ? 0x24ffffff : 0x00000000);
+            SmoothRect bg = TvStyle.pill(c, focused ? TvStyle.FOCUS_FILL : selected ? 0x24ffffff : 0x00000000);
             if (selected && !focused) bg.setStroke(Math.max(1, px(1.5f)), 0x29ffffff);
             t.setBackground(bg);
             t.setTextColor(focused ? TvStyle.FOCUS_INK : selected ? TvStyle.INK : TAB_IDLE);

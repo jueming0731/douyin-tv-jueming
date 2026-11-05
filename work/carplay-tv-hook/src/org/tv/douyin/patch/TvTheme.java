@@ -20,7 +20,7 @@ public final class TvTheme {
     private TvTheme(){}
     public static int px(Context context,int value){return Math.max(1,Math.round(value*context.getResources().getDisplayMetrics().widthPixels/1920f));}
     public static TextView text(Context c,String value,int size,int color){TextView v=new TextView(c);v.setText(value);v.setTextColor(color);v.setTextSize(TypedValue.COMPLEX_UNIT_PX,px(c,size));v.setIncludeFontPadding(false);return v;}
-    public static GradientDrawable surface(Context c,int fill,int radius,boolean focused){GradientDrawable d=new GradientDrawable();d.setColor(fill);d.setCornerRadius(px(c,radius));if(focused)d.setStroke(px(c,2),TEXT);return d;}
+    public static SmoothRect surface(Context c,int fill,int radius,boolean focused){SmoothRect d=new SmoothRect(fill,px(c,radius));if(focused)d.setStroke(px(c,2),TEXT);return d;}
     public static void focus(View view,boolean focused,boolean selected){view.setBackground(surface(view.getContext(),focused?0xff383d49:selected?0xff252932:0x00ffffff,12,focused));if(view instanceof TextView)((TextView)view).setTextColor(focused||selected?TEXT:MUTED);}
     private static synchronized void loadIcons(Context context){
         if(iconAttempted)return;iconAttempted=true;

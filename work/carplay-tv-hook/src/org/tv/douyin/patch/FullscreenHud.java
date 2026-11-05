@@ -1183,8 +1183,8 @@ public final class FullscreenHud {
     }
 
 
-    private GradientDrawable glass(Context c, int color, int radius) {
-        GradientDrawable d = TvStyle.round(c, color, radius);
+    private SmoothRect glass(Context c, int color, int radius) {
+        SmoothRect d = TvStyle.round(c, color, radius);
         d.setStroke(Math.max(1, px(1.5f)), 0x1fffffff);
         return d;
     }

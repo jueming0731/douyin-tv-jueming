@@ -136,9 +136,14 @@ public final class VideoPanel implements TvUi.Layer {
         scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         scroll.setFocusable(false);
         scroll.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
-        scroll.setClipToPadding(false);
-        scroll.setClipChildren(false);
-        scroll.setPadding(px(40), px(44), px(40), px(44));
+        // The list never draws outside its own band: long lists (comments) used to paint past the
+        // sheet's top and over the footer. Rows keep their focus lift inside the content's side
+        // padding, and the band's edges fade instead of cutting rows off.
+        scroll.setClipToPadding(true);
+        scroll.setClipChildren(true);
+        scroll.setPadding(0, px(44), 0, px(28));
+        scroll.setVerticalFadingEdgeEnabled(true);
+        scroll.setFadingEdgeLength(px(40));
         FrameLayout.LayoutParams scrollParams = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         scrollParams.bottomMargin = px(STATS_BAND); // the playback numbers own the bottom of the sheet
         sheet.addView(scroll, scrollParams);
@@ -160,10 +165,12 @@ public final class VideoPanel implements TvUi.Layer {
         stats.addView(statsMore, moreParams);
         sheet.addView(stats, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
         content = TvStyle.column(c);
+        content.setPadding(px(40), 0, px(40), px(16));
         scroll.addView(content, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         comments = new CommentSession(activity, host.ui(), event -> { if (open) key(event); return true; });
         tint = host.tint();
         sheet.setBackground(TvStyle.sheet(c, tint, TvStyle.SHEET_RADIUS));
+        SmoothRect.clip(sheet, px(TvStyle.SHEET_RADIUS)); // nothing inside paints past the sheet's edge
         sheet.setVisibility(View.GONE);
     }
 
@@ -1052,7 +1059,7 @@ public final class VideoPanel implements TvUi.Layer {
                     break;
                 case K_COMMENT: case K_STATUS:
                     if (f && s.spec.focusable) {
-                        GradientDrawable ring = TvStyle.round(c, 0x1fffffff, 24);
+                        SmoothRect ring = TvStyle.round(c, 0x1fffffff, 24);
                         ring.setStroke(px(3), 0xe6ffffff);
                         s.view.setBackground(ring);
                         s.view.setElevation(px(10));

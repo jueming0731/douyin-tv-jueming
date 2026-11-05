@@ -17,7 +17,7 @@ public final class PrivacyControls {
   View yes=dialog.findViewById(ACCEPT),no=dialog.findViewById(DECLINE);
   if(yes==null||no==null)return;
   State state=new State(yes,no);states.put(dialog,state);
-  for(View v:new View[]{yes,no}){v.setFocusable(true);v.setFocusableInTouchMode(true);v.setClickable(true);final Drawable original=v.getBackground();v.setOnFocusChangeListener((button,focused)->{if(focused){GradientDrawable outline=new GradientDrawable();outline.setColor(Color.TRANSPARENT);outline.setCornerRadius(12);outline.setStroke(3,0xff161823);button.setBackground(original==null?outline:new LayerDrawable(new Drawable[]{original,outline}));}else button.setBackground(original);});}
+  for(View v:new View[]{yes,no}){v.setFocusable(true);v.setFocusableInTouchMode(true);v.setClickable(true);final Drawable original=v.getBackground();v.setOnFocusChangeListener((button,focused)->{if(focused){SmoothRect outline=new SmoothRect(Color.TRANSPARENT,12);outline.setStroke(3,0xff161823);button.setBackground(original==null?outline:new LayerDrawable(new Drawable[]{original,outline}));}else button.setBackground(original);});}
   yes.setNextFocusRightId(DECLINE);no.setNextFocusLeftId(ACCEPT);
   // There is no default consent; focus starts on the refusal choice until the remote explicitly moves it.
   state.selected=1;no.requestFocus();

@@ -57,12 +57,16 @@ public class V5PlaybackPreviewTest {
   View footer=decor.findViewWithTag("panel-stats");assertNotNull("panel footer",footer);
   assertEquals("the panel footer shows what is actually playing","1920×1080 · 4.2 Mbps · 29.97 fps",""+((TextView)footer).getText());assertTrue(footer.isShown());
   assertTrue(shows(decor,"H.265 · 补源 · 双播放器 · 掉帧 3"));
+  ScrollView list=firstShown(decor,ScrollView.class);assertNotNull(list);
+  assertTrue("long lists (comments) never paint outside their band",list.getClipChildren()&&list.getClipToPadding());
+  assertTrue("and nothing paints past the sheet's edge",((View)list.getParent()).getClipToOutline());
   assertEquals("unknown numbers read as dashes","— · — Mbps · — fps",new QualityPolicy.LiveStats(0,0,0,0,null,null,0).primary());
   assertEquals("720×1280 · 980 kbps · 30 fps",new QualityPolicy.LiveStats(720,1280,980000,30f,"H.264",null,0).primary());
   save("v5-video-panel.png");
   press(KeyEvent.KEYCODE_BACK);
  }
 
+ private static <T extends View> T firstShown(View v,Class<T> type){if(type.isInstance(v)&&v.isShown())return type.cast(v);if(v instanceof ViewGroup)for(int i=0;i<((ViewGroup)v).getChildCount();i++){T t=firstShown(((ViewGroup)v).getChildAt(i),type);if(t!=null)return t;}return null;}
  private static int count(View v,Object tag){int n=tag.equals(v.getTag())&&v.isShown()?1:0;if(v instanceof ViewGroup)for(int i=0;i<((ViewGroup)v).getChildCount();i++)n+=count(((ViewGroup)v).getChildAt(i),tag);return n;}
  private static boolean shows(View v,String text){if(v instanceof TextView&&v.isShown()&&text.contentEquals(((TextView)v).getText()))return true;if(v instanceof ViewGroup)for(int i=0;i<((ViewGroup)v).getChildCount();i++)if(shows(((ViewGroup)v).getChildAt(i),text))return true;return false;}
 

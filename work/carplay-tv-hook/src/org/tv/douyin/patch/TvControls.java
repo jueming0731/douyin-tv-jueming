@@ -1498,7 +1498,7 @@ public final class TvControls implements TvUi.Host {
     private TextView pill(int size) {
         TextView v = TvStyle.text(activity, "", size, TvStyle.INK, false);
         v.setGravity(Gravity.CENTER);
-        GradientDrawable bg = TvStyle.pill(activity, 0x9e141720);
+        SmoothRect bg = TvStyle.pill(activity, 0x9e141720);
         bg.setStroke(Math.max(1, px(1.5f)), 0x1fffffff);
         v.setBackground(bg);
         v.setPadding(px(30), px(14), px(30), px(14));

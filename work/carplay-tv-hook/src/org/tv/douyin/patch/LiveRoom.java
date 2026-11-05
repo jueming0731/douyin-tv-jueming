@@ -737,8 +737,8 @@ public final class LiveRoom {
 
     private int px(float v) { return TvStyle.px(activity, v); }
 
-    private static GradientDrawable glass(Context c) {
-        GradientDrawable d = TvStyle.pill(c, 0x8c0e1018);
+    private static SmoothRect glass(Context c) {
+        SmoothRect d = TvStyle.pill(c, 0x8c0e1018);
         d.setStroke(Math.max(1, TvStyle.px(c, 1.5f)), 0x1fffffff);
         return d;
     }

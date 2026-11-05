@@ -81,29 +81,21 @@ public final class TvStyle {
     public static Drawable sheet(Context c, int tint, int radius) {
         int r = Color.red(tint), g = Color.green(tint), b = Color.blue(tint);
         float rad = px(c, radius);
-        GradientDrawable base = new GradientDrawable();
-        base.setColor(Color.argb(222, 16, 18, 23));
-        base.setCornerRadius(rad);
-        GradientDrawable wash = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{Color.argb(70, r, g, b), Color.argb(18, r, g, b), Color.argb(0, r, g, b)});
-        wash.setCornerRadius(rad);
-        GradientDrawable edge = new GradientDrawable();
-        edge.setColor(0x00000000);
-        edge.setCornerRadius(rad);
+        SmoothRect base = new SmoothRect(Color.argb(222, 16, 18, 23), rad);
+        SmoothRect wash = new SmoothRect(0, rad);
+        wash.setGradient(new int[]{Color.argb(70, r, g, b), Color.argb(18, r, g, b), Color.argb(0, r, g, b)});
+        SmoothRect edge = new SmoothRect(0x00000000, rad);
         edge.setStroke(Math.max(1, px(c, 1.5f)), 0x17ffffff);
         return new LayerDrawable(new Drawable[]{base, wash, edge});
     }
 
     private static int mix(int value, int toward, float amount) { return Math.round(value + (toward - value) * amount); }
 
-    public static GradientDrawable round(Context c, int color, int radius) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(color);
-        d.setCornerRadius(px(c, radius));
-        return d;
-    }
+    /** Continuous-corner (iOS "squircle") fill; every rounded surface of the TV layers uses it. */
+    public static SmoothRect round(Context c, int color, int radius) { return new SmoothRect(color, px(c, radius)); }
 
-    public static GradientDrawable pill(Context c, int color) { return round(c, color, 999); }
+    /** Capsule: the corner budget is the whole half-height, so the ends stay round (as iOS capsules). */
+    public static SmoothRect pill(Context c, int color) { return round(c, color, 999); }
 
     /** Full-page background: opaque neutral near-black with a faint video-colour corner. */
     public static Drawable page(Context c, int tint) {
@@ -129,9 +121,7 @@ public final class TvStyle {
         card.animate().cancel();
         card.animate().scaleX(s).scaleY(s).translationY(focused ? -px(c, 6) : 0).setDuration(IN_MS).setInterpolator(EASE).start();
         if (image != null) {
-            GradientDrawable ring = new GradientDrawable();
-            ring.setCornerRadius(px(c, CARD_RADIUS));
-            ring.setColor(0x00000000);
+            SmoothRect ring = new SmoothRect(0x00000000, px(c, CARD_RADIUS));
             if (focused) ring.setStroke(px(c, 5), FOCUS_FILL);
             image.setForeground(ring);
         }
