@@ -4,7 +4,7 @@
 
 Watch Douyin on Android TV with your remote. Browse videos in full screen, switch channels, search, or watch live streams. The side panel gives you quick access to comments, favorites, and playback quality.
 
-[Downloads and release notes](https://github.com/jueming0731/douyin-tv-jueming/releases) · [How to update](#updates)
+[**Download APK**](https://github.com/jueming0731/douyin-tv-jueming/releases/latest/download/douyin-tv.apk) · [Release notes](https://github.com/jueming0731/douyin-tv-jueming/releases) · [How to update](#updates)
 
 ![Video playback with the side panel open](docs/ui-reference/v5-previews/v5-video-panel.png)
 
@@ -32,7 +32,7 @@ Your TV must support 32-bit ARM apps (`armeabi-v7a`).
 
 Open **Settings (设置) → Software update (软件更新)** and add a read-only GitHub token for this repository. The app checks for official releases while it is in the foreground. Download an available update in Settings, then confirm installation in Android. You can also upgrade manually with a newer signed APK. [Update and token setup guide (Chinese)](docs/发布与更新.md)
 
-**1.0.0 is the first distribution candidate.** The APK build, signature, and offline UI checks passed. Installation, continuous playback, and video transitions still need testing on a TV. [Project status (Chinese)](docs/项目状态.md)
+**1.0.0 is the first distribution release.** The APK build, signature, and offline UI checks passed. Installation, continuous playback, and video transitions still need testing on a TV. [Project status (Chinese)](docs/项目状态.md)
 
 ## Build and release
 

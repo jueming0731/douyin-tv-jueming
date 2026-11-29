@@ -4,7 +4,7 @@
 
 在 Android TV 上用遥控器刷抖音。可以全屏看视频、切换频道、搜索作品、看直播，也可以在播放时打开右侧面板看评论、收藏或调整清晰度。
 
-[下载与版本说明](https://github.com/jueming0731/douyin-tv-jueming/releases) · [怎么更新](#更新)
+[**下载 APK**](https://github.com/jueming0731/douyin-tv-jueming/releases/latest/download/douyin-tv.apk) · [版本说明](https://github.com/jueming0731/douyin-tv-jueming/releases) · [怎么更新](#更新)
 
 ![视频播放页和右侧操作面板](docs/ui-reference/v5-previews/v5-video-panel.png)
 
@@ -32,7 +32,7 @@
 
 在「设置 → 软件更新」配置此仓库的 GitHub 只读令牌后，应用会在前台自动检查正式版本。有新版时，在设置里下载，再到系统安装页面确认。也可以用别人转发的新版签名 APK 手动升级。[应用内更新和令牌设置](docs/发布与更新.md)
 
-**1.0.0 是首个分发候选。** APK 构建、签名和离线界面检查已通过。系统安装流程、连续播放和视频切换仍待实机验收。[项目状态](docs/项目状态.md)
+**1.0.0 是首个分发版本。** APK 构建、签名和离线界面检查已通过。系统安装流程、连续播放和视频切换仍待实机验收。[项目状态](docs/项目状态.md)
 
 ## 开发与发布
 
