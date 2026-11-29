@@ -34,7 +34,7 @@ def version(commit=None):
     patch = output("git", "show", f"{commit}:{path}") if commit else (ROOT / path).read_text()
     apktool = patch.split("+++ b/apktool.yml\n", 1)[1].split("\n--- a/", 1)[0]
     code = int(re.search(r"(?m)^\+  versionCode: ([0-9]+)$", apktool)[1])
-    name = re.search(r"(?m)^\+  versionName: (9\.9\.2002-tv\.([0-9]+\.[0-9]+\.[0-9]+))$", apktool)
+    name = re.search(r"(?m)^\+  versionName: ((?:9\.9\.2002-tv\.)?([0-9]+\.[0-9]+\.[0-9]+))$", apktool)
     return code, name[1], "v" + name[2]
 
 

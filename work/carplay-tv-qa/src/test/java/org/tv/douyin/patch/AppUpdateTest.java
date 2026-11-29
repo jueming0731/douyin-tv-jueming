@@ -28,6 +28,14 @@ public final class AppUpdateTest {
         assertEquals(100, release.size);
     }
 
+    @Test public void publicVersionNameIsIndependentOfAndroidUpgradeCode() throws Exception {
+        JSONObject metadata = manifest().put("tag", "v1.0.0")
+                .put("versionName", "1.0.0").put("versionCode", 9902017);
+        ReleaseFeed release = ReleaseFeed.parse("v1.0.0", apk(), metadata);
+        assertEquals("1.0.0", release.versionName);
+        assertEquals(9902017, release.versionCode);
+    }
+
     @Test public void rejectsAssetLengthPackageAndTagMismatches() throws Exception {
         assertThrows(JSONException.class, () -> ReleaseFeed.parse(TAG, apk(), manifest().put("size", 101)));
         assertThrows(JSONException.class, () -> ReleaseFeed.parse(TAG, apk(), manifest().put("packageName", "other.app")));

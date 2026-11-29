@@ -54,7 +54,8 @@ final class ReleaseFeed {
         String hash = metadata.getString("sha256");
         if (!tag.matches("v[0-9]+\\.[0-9]+\\.[0-9]+")
                 || metadata.getInt("schema") != 1 || !PACKAGE.equals(metadata.getString("packageName"))
-                || !tag.equals(metadata.getString("tag")) || !("9.9.2002-tv." + tag.substring(1)).equals(name)
+                || !tag.equals(metadata.getString("tag"))
+                || !(tag.substring(1).equals(name) || ("9.9.2002-tv." + tag.substring(1)).equals(name))
                 || !APK.equals(metadata.getString("apk")) || code <= 0 || id <= 0
                 || size <= 0 || size > MAX_APK || size != apk.getLong("size") || !hash.matches("[a-f0-9]{64}")) {
             throw new JSONException("Invalid release metadata");
