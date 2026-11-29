@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import zipfile
@@ -28,8 +29,9 @@ def gh(*args):
     return output("gh", *args, "--repo", REPO)
 
 
-def version():
-    patch = (ROOT / "patches/prepared/changes.patch").read_text()
+def version(commit=None):
+    path = "patches/prepared/changes.patch"
+    patch = output("git", "show", f"{commit}:{path}") if commit else (ROOT / path).read_text()
     apktool = patch.split("+++ b/apktool.yml\n", 1)[1].split("\n--- a/", 1)[0]
     code = int(re.search(r"(?m)^\+  versionCode: ([0-9]+)$", apktool)[1])
     name = re.search(r"(?m)^\+  versionName: (9\.9\.2002-tv\.([0-9]+\.[0-9]+\.[0-9]+))$", apktool)
@@ -43,9 +45,9 @@ def sha256(stream):
     return digest.hexdigest()
 
 
-def package_metadata(apk, tools):
+def package_metadata(apk, tools, declared_version):
     line = output(str(tools / "aapt"), "dump", "badging", str(apk)).splitlines()[0]
-    code, name, _ = version()
+    code, name, _ = declared_version
     expected = f"package: name='{PACKAGE}' versionCode='{code}' versionName='{name}'"
     if not (line == expected or line.startswith(expected + " ")):
         raise ValueError(f"Unexpected APK identity: {line}")
@@ -78,8 +80,9 @@ def build_run(run_id):
 
 
 def verify_apk(apk, unsigned, tools, run_id, commit):
-    package_metadata(apk, tools)
-    package_metadata(unsigned, tools)
+    declared_version = version(commit)
+    package_metadata(apk, tools, declared_version)
+    package_metadata(unsigned, tools, declared_version)
     certs = re.findall(
         r"(?m)^Signer #[0-9]+ certificate SHA-256 digest: ([a-f0-9]+)$",
         output(str(tools / "apksigner"), "verify", "--verbose", "--print-certs", str(apk)),
@@ -92,7 +95,7 @@ def verify_apk(apk, unsigned, tools, run_id, commit):
         raise ValueError("Expected 62 ARM32 libraries")
     if payload(apk) != payload(unsigned):
         raise ValueError("APK ABI or payload differs from the expected main build")
-    code, name, tag = version()
+    code, name, tag = declared_version
     with apk.open("rb") as stream:
         digest = sha256(stream)
     return {
@@ -108,15 +111,18 @@ def download_build(run_id, folder):
 
 
 def verify_release(args):
-    code, _, tag = version()
-    if args.tag != tag:
-        raise ValueError(f"Checked-out source declares {tag}, received {args.tag}")
-
+    tag = args.tag
+    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
+        raise ValueError(f"Invalid release tag: {tag}")
     release = json.loads(gh("release", "view", tag, "--json", "isDraft,assets,targetCommitish,body"))
-    commit = output("git", "rev-parse", "HEAD")
-    if release["targetCommitish"] != commit:
-        raise ValueError("Draft target does not match the main build commit")
-    disclaimer = (ROOT / "docs/免责声明.md").read_text().replace("# ", "## ", 1).strip()
+    commit = release["targetCommitish"]
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError("Draft must point to a full main commit SHA")
+    subprocess.run(["git", "merge-base", "--is-ancestor", commit, "HEAD"], cwd=ROOT, check=True)
+    code, _, expected_tag = version(commit)
+    if expected_tag != tag:
+        raise ValueError(f"Draft source declares {expected_tag}, received {tag}")
+    disclaimer = output("git", "show", f"{commit}:docs/免责声明.md").replace("# ", "## ", 1)
     if disclaimer not in release["body"].replace("\r\n", "\n"):
         raise ValueError("Draft release notes must include the current disclaimer")
     if not release["isDraft"] or {item["name"] for item in release["assets"]} != {APK, MANIFEST}:
@@ -153,16 +159,21 @@ def stage(args):
         raise ValueError("This staging workflow expects private APK distribution")
     local = json.loads((ROOT / ".local/toolchain.json").read_text())
     tools = Path(local["ANDROID_SDK_ROOT"]) / "build-tools/34.0.0"
+    os.environ["JAVA_HOME"] = local["JAVA_HOME"]
     commit = build_run(args.run_id)
     if commit != output("git", "rev-parse", "HEAD"):
         raise ValueError("Run staging from a checkout of the selected main build commit")
-    _, _, tag = version()
+    declared_version = version(commit)
+    tag = declared_version[2]
     args.output = args.output.resolve()
-    args.output.mkdir(parents=True, exist_ok=False)
-    apk = args.output / APK
+    if args.output.exists():
+        raise FileExistsError(f"Choose a new output directory: {args.output}")
+    notes_body = args.notes.read_text().rstrip()
     with tempfile.TemporaryDirectory() as tmp:
-        unsigned = download_build(args.run_id, Path(tmp))
-        package_metadata(unsigned, tools)
+        folder = Path(tmp)
+        unsigned = download_build(args.run_id, folder)
+        package_metadata(unsigned, tools, declared_version)
+        apk = folder / APK
         env = os.environ.copy()
         env.setdefault("TV_STORE_PASSWORD", "android")
         env.setdefault("TV_KEY_PASSWORD", "android")
@@ -173,12 +184,14 @@ def stage(args):
             "--out", str(apk), str(unsigned),
         ], env=env, check=True)
         metadata = verify_apk(apk, unsigned, tools, args.run_id, commit)
+        args.output.mkdir(parents=True)
+        apk = Path(shutil.copyfile(apk, args.output / APK))
     manifest = args.output / MANIFEST
     manifest.write_text(json.dumps(metadata, indent=2) + "\n")
     with tempfile.TemporaryDirectory() as tmp:
         notes = Path(tmp) / "notes.md"
         disclaimer = (ROOT / "docs/免责声明.md").read_text()
-        notes.write_text(args.notes.read_text().rstrip() + "\n\n" + disclaimer.replace("# ", "## ", 1))
+        notes.write_text(notes_body + "\n\n" + disclaimer.replace("# ", "## ", 1))
         gh("release", "create", tag, str(apk), str(manifest), "--draft", "--target", commit,
            "--title", f"抖音 TV {tag}", "--notes-file", str(notes))
     print(f"Signed APK and manifest staged in private Release {tag}: {args.output}")
@@ -203,7 +216,7 @@ def main():
         if args.command == "tag":
             print(version()[2])
         elif args.command == "verify-build":
-            package_metadata(args.apk.resolve(), args.tools)
+            package_metadata(args.apk.resolve(), args.tools, version())
         elif args.command == "verify-release":
             verify_release(args)
         else:
