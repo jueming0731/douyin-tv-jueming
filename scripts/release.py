@@ -114,10 +114,8 @@ def verify_release(args):
     tag = args.tag
     if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
         raise ValueError(f"Invalid release tag: {tag}")
-    release = json.loads(gh("release", "view", tag, "--json", "isDraft,assets,targetCommitish,body"))
-    commit = release["targetCommitish"]
-    if not re.fullmatch(r"[0-9a-f]{40}", commit):
-        raise ValueError("Draft must point to a full main commit SHA")
+    release = json.loads(gh("release", "view", tag, "--json", "isDraft,assets,body"))
+    commit = output("git", "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}")
     subprocess.run(["git", "merge-base", "--is-ancestor", commit, "HEAD"], cwd=ROOT, check=True)
     code, _, expected_tag = version(commit)
     if expected_tag != tag:
@@ -127,11 +125,6 @@ def verify_release(args):
         raise ValueError("Draft release notes must include the current disclaimer")
     if not release["isDraft"] or {item["name"] for item in release["assets"]} != {APK, MANIFEST}:
         raise ValueError("Expected an unpublished draft containing exactly the APK and update.json")
-    refs = json.loads(output("gh", "api", f"repos/{REPO}/git/matching-refs/tags/{tag}"))
-    if any(item["ref"] == f"refs/tags/{tag}" for item in refs):
-        tagged = output("gh", "api", f"repos/{REPO}/commits/{tag}", "--jq", ".sha")
-        if tagged != commit:
-            raise ValueError(f"Existing tag {tag} points to a different commit")
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         gh("release", "download", tag, "--pattern", APK, "--pattern", MANIFEST, "--dir", str(folder))
@@ -152,6 +145,15 @@ def verify_release(args):
             if code <= previous["versionCode"]:
                 raise ValueError(f"Android versionCode must exceed the current official release {latest}")
     print(f"Verified {tag}, Android versionCode {code}, main commit {commit}")
+
+
+def push_release_tag(commit, tag):
+    remote = output("git", "remote", "get-url", "--push", "origin")
+    if not re.fullmatch(r"(git@github\.com:|ssh://git@github\.com/|https://github\.com/)"
+                        + re.escape(REPO) + r"(\.git)?", remote):
+        raise ValueError("origin must push to the distribution repository")
+    # A non-forced push reuses the same tag and rejects any retargeting.
+    subprocess.run(["git", "push", "origin", f"{commit}:refs/tags/{tag}"], cwd=ROOT, check=True)
 
 
 def stage(args):
@@ -188,12 +190,13 @@ def stage(args):
         apk = Path(shutil.copyfile(apk, args.output / APK))
     manifest = args.output / MANIFEST
     manifest.write_text(json.dumps(metadata, indent=2) + "\n")
+    push_release_tag(commit, tag)
     with tempfile.TemporaryDirectory() as tmp:
         notes = Path(tmp) / "notes.md"
         disclaimer = (ROOT / "docs/免责声明.md").read_text()
         notes.write_text(notes_body + "\n\n" + disclaimer.replace("# ", "## ", 1))
-        gh("release", "create", tag, str(apk), str(manifest), "--draft", "--target", commit,
-           "--title", f"抖音 TV {tag}", "--notes-file", str(notes))
+        gh("release", "create", tag, str(apk), str(manifest), "--draft", "--verify-tag",
+           "--title", f"抖音电视版 {tag}", "--notes-file", str(notes))
     print(f"Signed APK and manifest staged in private Release {tag}: {args.output}")
 
 

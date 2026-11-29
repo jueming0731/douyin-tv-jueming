@@ -43,7 +43,7 @@
 -                <action android:name="com.aweme.action.FEED_INSERT"/>
 -                <category android:name="android.intent.category.DEFAULT"/>
 +<?xml version='1.0' encoding='utf-8'?>
-+<manifest xmlns:android="http://schemas.android.com/apk/res/android" android:compileSdkVersion="29" android:compileSdkVersionCodename="10" package="org.tv.douyin.carplay" platformBuildVersionCode="29" platformBuildVersionName="10" android:versionCode="9902015" android:versionName="9.9.2002-tv.6.8.0">
++<manifest xmlns:android="http://schemas.android.com/apk/res/android" android:compileSdkVersion="29" android:compileSdkVersionCodename="10" package="org.tv.douyin.carplay" platformBuildVersionCode="29" platformBuildVersionName="10" android:versionCode="9902016" android:versionName="9.9.2002-tv.6.8.1">
 +    <uses-permission android:name="android.permission.INTERNET" />
 +    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 +    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
@@ -65,7 +65,7 @@
 +    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
 +    <uses-permission android:name="android.permission.GET_TASKS" />
 +    <uses-permission android:name="com.asus.msa.SupplementaryDID.ACCESS" />
-+    <application android:allowBackup="false" android:alwaysRetainTaskState="true" android:appComponentFactory="androidx.core.app.CoreComponentFactory" android:icon="@mipmap/icon_launcher" android:label="抖音tv版 for 决明" android:launchMode="singleInstance" android:name="com.bytedance.thanos.ThanosApplication" android:networkSecurityConfig="@xml/_" android:supportsRtl="true" android:theme="@style/APKTOOL_RENAMED_0x7f12000e">
++    <application android:allowBackup="false" android:alwaysRetainTaskState="true" android:appComponentFactory="androidx.core.app.CoreComponentFactory" android:icon="@mipmap/icon_launcher" android:label="抖音电视版" android:launchMode="singleInstance" android:name="com.bytedance.thanos.ThanosApplication" android:networkSecurityConfig="@xml/_" android:supportsRtl="true" android:theme="@style/APKTOOL_RENAMED_0x7f12000e">
 +        <activity android:configChanges="locale|keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|density|layoutDirection|fontScale" android:hardwareAccelerated="true" android:launchMode="singleTask" android:name="com.ss.android.ugc.aweme.carplay.main.CarPlayMainActivity" android:screenOrientation="landscape" android:theme="@style/APKTOOL_RENAMED_0x7f12000f" android:windowSoftInputMode="stateHidden|adjustResize" android:exported="true">
 +            <intent-filter>
 +                <action android:name="android.intent.action.MAIN" />
@@ -3214,8 +3214,8 @@
  versionInfo:
 -  versionCode: 9902002
 -  versionName: 9.9.2002
-+  versionCode: 9902015
-+  versionName: 9.9.2002-tv.6.8.0
++  versionCode: 9902016
++  versionName: 9.9.2002-tv.6.8.1
  resourcesInfo:
    packageId: 127
  doNotCompress:

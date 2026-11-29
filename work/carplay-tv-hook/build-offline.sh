@@ -8,8 +8,8 @@ PROJECT="$ROOT/work/carplay-tv-hook"
 UNSIGNED="${TV_UNSIGNED:-0}"
 if [[ "$UNSIGNED" != 0 && "$UNSIGNED" != 1 ]]; then echo "TV_UNSIGNED must be 0 or 1" >&2; exit 1; fi
 VERSION="$(python3 "$ROOT/scripts/release.py" tag)"
-DEFAULT_OUTPUT="$ROOT/outputs/抖音tv版 for 决明-${VERSION}.apk"
-if [ "$UNSIGNED" = 1 ]; then DEFAULT_OUTPUT="$ROOT/outputs/抖音tv版 for 决明-${VERSION}-unsigned.apk"; fi
+DEFAULT_OUTPUT="$ROOT/outputs/douyin-tv-${VERSION}.apk"
+if [ "$UNSIGNED" = 1 ]; then DEFAULT_OUTPUT="$ROOT/outputs/douyin-tv-${VERSION}-unsigned.apk"; fi
 OUTPUT_APK="${TV_APK_OUTPUT:-$DEFAULT_OUTPUT}"
 export JAVA_HOME="${JAVA_HOME:-$ROOT/work/toolchains/jdk-17.0.21+9/Contents/Home}"
 export PATH="$JAVA_HOME/bin:$PATH"

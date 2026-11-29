@@ -41,7 +41,7 @@ import java.util.List;
  * "未登录 · 按确定扫码登录" (OK: {@link TvUi.Host#requireLogin()}). Hidden when
  * {@link NativeAccount#read} reports the account API unavailable.</li>
  * <li>软件更新和更新令牌 — 私有 Release 检查、下载和系统安装。</li>
- * <li>关于 — "抖音tv版 for 决明 · &lt;versionName&gt;" from PackageManager (not focusable).</li>
+ * <li>关于 — "抖音电视版 · &lt;versionName&gt;" from PackageManager (not focusable).</li>
  * </ul>
  *
  * <p>Keys (DOWN events; the host swallows the paired UP): UP/DOWN move (repeats allowed), OK cycles
@@ -73,7 +73,7 @@ public final class SettingsPage implements TvUi.Layer {
     }
 
     public static final String PREFS = "tv_playback", KEY_CLEAN = "clean";
-    public static final String ABOUT_PREFIX = "抖音tv版 for 决明";
+    public static final String ABOUT_PREFIX = "抖音电视版";
 
     private static final int SHEET_W = 880, PAD_V = 44, PAD_H = 40, EDGE = 12, ROW_GAP = 6, SUB_H = 58;
     private static final int TITLE_GAP = 30, VIEWPORT_PAD = 8, SHEET_MAX = 1080 - 2 * TvStyle.SAFE_Y;
