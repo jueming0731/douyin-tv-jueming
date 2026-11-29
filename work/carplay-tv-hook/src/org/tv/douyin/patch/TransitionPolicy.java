@@ -25,6 +25,7 @@ public final class TransitionPolicy {
         int epoch;
         boolean rendered;
         boolean departing;
+        boolean switching;
         WeakReference<Object> holder = new WeakReference<>(null);
         WeakReference<Object> model = new WeakReference<>(null);
         WeakReference<View> surface = new WeakReference<>(null);
@@ -57,14 +58,26 @@ public final class TransitionPolicy {
             Object effect = transition.getClass().getField("d").get(transition);
             if (effect == null) return false;
             String name = effect.getClass().getName();
-            if (keepCoverForEffectName(name)) {
-                Object raw=field(holder,"mCoverView");View video=surface(holder);
-                if(raw instanceof View&&video instanceof TextureView){CoverState before=state((View)raw);before.texture=new WeakReference<>(video);before.textureBaseline=textureFrame(video);}
+            Object raw = field(holder, "mCoverView");
+            if (!(raw instanceof View)) return false;
+            View cover = (View) raw;
+            CoverState state = state(cover);
+            boolean starting = keepCoverForEffectName(name);
+            // Retained holders can return via ResumePlaying without a bind/prepare/showCover.
+            // Only the pager's selected holder can end departure, after the native move returns.
+            if (state.departing && !state.switching && selectedHolder(holder)) {
+                state.departing = false;
+                if (starting) showCover(cover);
+                trace(cover, state, "returning_cover", "effect=" + name);
+            }
+            if (starting) {
+                View video = surface(holder);
+                if (video instanceof TextureView) {
+                    state.texture = new WeakReference<>(video);
+                    state.textureBaseline = textureFrame(video);
+                }
                 return true;
             }
-            Object raw = holder == null ? null : holder.getClass().getField("mCoverView").get(holder);
-            if (!(raw instanceof View)) return false;
-            CoverState state = state((View) raw);
             // The selected page is stopped before its outgoing pager animation finishes.
             // Late playback callbacks must not uncover that already-cleared old surface.
             if (state.departing && ("f.b.a.a.a.q0.e.n1$i".equals(name)
@@ -119,6 +132,8 @@ public final class TransitionPolicy {
         } catch (ReflectiveOperationException | RuntimeException ignored) {
             if (outgoing != null) outgoing.restore();
             return false;
+        } finally {
+            if (outgoing != null) outgoing.state.switching = false;
         }
     }
 
@@ -138,6 +153,7 @@ public final class TransitionPolicy {
             OutgoingCover guard = new OutgoingCover(cover, state);
             if (state.pending != null) state.pending.cancel();
             state.departing = true;
+            state.switching = true;
             cover.animate().cancel();
             cover.setAlpha(1f);
             cover.setVisibility(View.VISIBLE);
@@ -169,6 +185,17 @@ public final class TransitionPolicy {
         return value;
     }
 
+    private static boolean selectedHolder(Object holder) {
+        Object pager = field(holder, "f");
+        if (!(pager instanceof ViewGroup)) return false;
+        try {
+            int position = ((Number) pager.getClass().getMethod("getCurrentItem").invoke(pager)).intValue();
+            View recycler = ((ViewGroup) pager).getChildAt(0);
+            return recycler != null && recycler.getClass()
+                    .getMethod("findViewHolderForAdapterPosition", int.class).invoke(recycler, position) == holder;
+        } catch (ReflectiveOperationException | RuntimeException unsupported) { return false; }
+    }
+
     /** All original prepare/rebind events invalidate an older video's pending reveal. */
     public static void showCover(View cover) {
         if (cover == null) return;
@@ -176,6 +203,7 @@ public final class TransitionPolicy {
         state.epoch++;
         state.rendered = false;
         state.departing = false;
+        state.switching = false;
         if (state.pending != null) state.pending.cancel();
         View previous=state.surface.get();
         if(previous instanceof TextureView){state.texture=new WeakReference<>(previous);state.textureBaseline=textureFrame(previous);}

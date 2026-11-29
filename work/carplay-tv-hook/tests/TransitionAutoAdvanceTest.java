@@ -4,15 +4,15 @@ import org.tv.douyin.patch.AutoAdvance;
 import com.ss.android.ugc.aweme.carplay.autoplay.AutoPlayManager;
 
 public class TransitionAutoAdvanceTest {
- public static class Holder {public View mCoverView,p;public boolean n=true;public Object c0=new Object();Holder(View value){mCoverView=value;}}
+ public static class Holder {public View mCoverView,p,f;public boolean n=true;public Object c0=new Object();Holder(View value){mCoverView=value;}}
  public static class OutputHolder extends Holder {public android.view.Surface m=new android.view.Surface();OutputHolder(View value){super(value);p=new View();}}
  public static class Event {public Object d;Event(Object value){d=value;}}
  public static class Pager extends View {public int index=-1;public boolean smooth;public void f(int value,boolean animated){index=value;smooth=animated;}}
- public static class Recycler extends android.view.ViewGroup {public Holder holder;public Holder findViewHolderForAdapterPosition(int position){return holder;}}
+ public static class Recycler extends android.view.ViewGroup {public Holder holder;public int holderPosition;public Holder findViewHolderForAdapterPosition(int position){return position==holderPosition?holder:null;}}
  public static class RealPager extends android.view.ViewGroup {
-  public int index;public boolean fail,protectedWhenStopped;public Holder holder;
+  public int index;public boolean fail,protectedWhenStopped;public Holder holder;public Runnable duringMove;
   public int getCurrentItem(){return index;}
-  public void f(int value,boolean animated){protectedWhenStopped=holder.mCoverView.getVisibility()==View.VISIBLE;if(fail)throw new IllegalStateException("rejected");index=value;}
+  public void f(int value,boolean animated){protectedWhenStopped=holder.mCoverView.getVisibility()==View.VISIBLE;if(duringMove!=null)duringMove.run();if(fail)throw new IllegalStateException("rejected");index=value;}
  }
  static int checks;
  static void check(boolean okay,String message){checks++;if(!okay)throw new AssertionError(message);}
@@ -114,12 +114,74 @@ public class TransitionAutoAdvanceTest {
   Pager pager=new Pager();check(TransitionPolicy.movePager(pager,3)&&pager.index==3&&pager.smooth,"Remote switching must use the shipped smooth pager path");
   check(!TransitionPolicy.movePager(null,1)&&!TransitionPolicy.movePager(pager,-1),"Invalid pager input is bounded");
   View outgoingCover=new View();outgoingCover.setVisibility(View.GONE);Holder outgoingHolder=new Holder(outgoingCover);
-  RealPager realPager=new RealPager();Recycler recycler=new Recycler();recycler.holder=outgoingHolder;realPager.holder=outgoingHolder;realPager.child=recycler;
+  RealPager realPager=new RealPager();Recycler recycler=new Recycler();recycler.holder=outgoingHolder;realPager.holder=outgoingHolder;realPager.child=recycler;outgoingHolder.f=realPager;
   TransitionPolicy.keepCoverUntilFirstFrame(outgoingHolder,firstFrame);
   check(TransitionPolicy.movePager(realPager,1)&&realPager.protectedWhenStopped,"Outgoing page must be covered before native selection can clear its player");
   check(TransitionPolicy.keepCoverUntilFirstFrame(outgoingHolder,firstFrame),"Late old-player first frame cannot uncover the departing page");
   TransitionPolicy.hideCover(outgoingCover);outgoingCover.frame();outgoingCover.frame();outgoingCover.frame();
   check(outgoingCover.getVisibility()==View.VISIBLE,"Departing cover survives until native recycle/restart");
+  realPager.index=0;
+  check(!TransitionPolicy.keepCoverUntilFirstFrame(outgoingHolder,resume),"Selected retained holder can resume without a new bind/prepare event");
+  TransitionPolicy.hideCover(outgoingCover);
+  outgoingCover.frame();
+  outgoingCover.frame();
+  outgoingCover.frame();
+  check(outgoingCover.getVisibility()==View.GONE,"Retained selected page releases its outgoing cover on resume");
+  for (int cycle = 0; cycle < 24; cycle++) {
+   realPager.duringMove=()->check(TransitionPolicy.keepCoverUntilFirstFrame(outgoingHolder,firstFrame),"Synchronous outgoing callback stays covered before native selection changes");
+   TransitionPolicy.movePager(realPager,1);
+   realPager.duringMove=null;
+   check(TransitionPolicy.keepCoverUntilFirstFrame(outgoingHolder,resume),"Offscreen retained holder cannot resume through the outgoing guard");
+   realPager.index=0;
+   check(!TransitionPolicy.keepCoverUntilFirstFrame(outgoingHolder,firstFrame),"Returning holder accepts its own first frame without rebind");
+   TransitionPolicy.hideCover(outgoingCover);
+   outgoingCover.frame();
+   outgoingCover.frame();
+   outgoingCover.frame();
+   check(outgoingCover.getVisibility()==View.GONE&&outgoingCover.attaches.isEmpty(),"Repeated retained-page visits reveal and release observers");
+  }
+  TransitionPolicy.movePager(realPager,1);
+  realPager.index=0;
+  TransitionPolicy.keepCoverUntilFirstFrame(outgoingHolder,preparing);
+  check(TransitionPolicy.keepCoverUntilFirstFrame(outgoingHolder,resume),"Restarted selected holder cannot reuse its preceding first-frame readiness");
+  TransitionPolicy.keepCoverUntilFirstFrame(outgoingHolder,firstFrame);
+  TransitionPolicy.hideCover(outgoingCover);
+  outgoingCover.frame();
+  outgoingCover.frame();
+  outgoingCover.frame();
+  check(outgoingCover.getVisibility()==View.GONE,"Selected restarted holder reveals after its new first frame");
+  TransitionPolicy.movePager(realPager,1);
+  outgoingHolder.c0=new Object();
+  recycler.holderPosition=1;
+  check(TransitionPolicy.keepCoverUntilFirstFrame(outgoingHolder,resume),"Recycled selected holder cannot reuse another video's first frame");
+  TransitionPolicy.keepCoverUntilFirstFrame(outgoingHolder,firstFrame);
+  TransitionPolicy.hideCover(outgoingCover);
+  outgoingCover.frame();
+  outgoingCover.frame();
+  outgoingCover.frame();
+  check(outgoingCover.getVisibility()==View.GONE,"Recycled selected holder reveals its new binding after its own first frame");
+  OutputHolder retainedOutput=new OutputHolder(new View());
+  retainedOutput.f=realPager;
+  realPager.holder=retainedOutput;
+  recycler.holder=retainedOutput;
+  TransitionPolicy.keepCoverUntilFirstFrame(retainedOutput,firstFrame);
+  TransitionPolicy.movePager(realPager,2);
+  retainedOutput.m=new android.view.Surface();
+  realPager.index=1;
+  check(TransitionPolicy.keepCoverUntilFirstFrame(retainedOutput,resume),"Returning page with replaced output waits for a new first frame");
+  TransitionPolicy.hideCover(retainedOutput.mCoverView);
+  retainedOutput.mCoverView.frame();
+  retainedOutput.mCoverView.frame();
+  retainedOutput.mCoverView.frame();
+  check(retainedOutput.mCoverView.getVisibility()==View.VISIBLE,"Replaced output cannot reveal through retained readiness");
+  TransitionPolicy.keepCoverUntilFirstFrame(retainedOutput,firstFrame);
+  TransitionPolicy.hideCover(retainedOutput.mCoverView);
+  retainedOutput.mCoverView.frame();
+  retainedOutput.mCoverView.frame();
+  retainedOutput.mCoverView.frame();
+  check(retainedOutput.mCoverView.getVisibility()==View.GONE,"Returning replacement output reveals after its own first frame");
+  realPager.holder=outgoingHolder;
+  recycler.holder=outgoingHolder;
   TransitionPolicy.showCover(outgoingCover);TransitionPolicy.keepCoverUntilFirstFrame(outgoingHolder,firstFrame);TransitionPolicy.hideCover(outgoingCover);outgoingCover.frame();outgoingCover.frame();outgoingCover.frame();
   check(outgoingCover.getVisibility()==View.GONE,"Re-entering the old holder can render and reveal normally");
   realPager.fail=true;outgoingCover.setAlpha(.8f);
