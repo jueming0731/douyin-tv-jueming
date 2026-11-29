@@ -1,6 +1,6 @@
 --- a/AndroidManifest.xml
 +++ b/AndroidManifest.xml
-@@ -1,2327 +1,2327 @@
+@@ -1,2327 +1,2328 @@
 -<?xml version="1.0" encoding="utf-8"?>
 -<manifest xmlns:android="http://schemas.android.com/apk/res/android" android:compileSdkVersion="29" android:compileSdkVersionCodename="10" package="com.ss.android.ugc.aweme" platformBuildVersionCode="29" platformBuildVersionName="10">
 -    <uses-permission android:name="android.permission.INTERNET"/>
@@ -43,7 +43,7 @@
 -                <action android:name="com.aweme.action.FEED_INSERT"/>
 -                <category android:name="android.intent.category.DEFAULT"/>
 +<?xml version='1.0' encoding='utf-8'?>
-+<manifest xmlns:android="http://schemas.android.com/apk/res/android" android:compileSdkVersion="29" android:compileSdkVersionCodename="10" package="org.tv.douyin.carplay" platformBuildVersionCode="29" platformBuildVersionName="10" android:versionCode="9902014" android:versionName="9.9.2002-tv.6.7">
++<manifest xmlns:android="http://schemas.android.com/apk/res/android" android:compileSdkVersion="29" android:compileSdkVersionCodename="10" package="org.tv.douyin.carplay" platformBuildVersionCode="29" platformBuildVersionName="10" android:versionCode="9902015" android:versionName="9.9.2002-tv.6.8.0">
 +    <uses-permission android:name="android.permission.INTERNET" />
 +    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 +    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
@@ -225,6 +225,7 @@
 +                <action android:name="com.hpplay.sdk.source.mirrorcast.ScreenCastService.ACTION" />
 +            </intent-filter>
 +        </service>
++        <provider android:name="org.tv.douyin.patch.UpdateApkProvider" android:authorities="org.tv.douyin.carplay.updates" android:exported="false" android:grantUriPermissions="true" />
 +        <provider android:authorities="org.tv.douyin.carplay.ttlive_provider" android:exported="false" android:grantUriPermissions="true" android:name="com.bytedance.android.live.core.utils.TTLiveFileProvider">
 +            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/APKTOOL_RENAMED_0x7f140007" />
          </provider>
@@ -3213,8 +3214,8 @@
  versionInfo:
 -  versionCode: 9902002
 -  versionName: 9.9.2002
-+  versionCode: 9902014
-+  versionName: 9.9.2002-tv.6.7
++  versionCode: 9902015
++  versionName: 9.9.2002-tv.6.8.0
  resourcesInfo:
    packageId: 127
  doNotCompress:

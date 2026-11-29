@@ -1,0 +1,52 @@
+name: Android build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Configure Android tools
+        run: |
+          sdkmanager 'platforms;android-34' 'build-tools;34.0.0'
+          curl --fail --show-error --silent --location --output "$RUNNER_TEMP/apktool.jar" \
+            https://github.com/iBotPeaches/Apktool/releases/download/v3.0.3/apktool_3.0.3.jar
+          printf '%s  %s\n' dbf930b076c6b9be08d57c449cacefc3bdd6b71ebd59b3066fc0e1f5b14f9423 "$RUNNER_TEMP/apktool.jar" | sha256sum --check
+          python3 scripts/configure.py --unsigned --java-home "$JAVA_HOME" \
+            --android-sdk "$ANDROID_SDK_ROOT" --apktool "$RUNNER_TEMP/apktool.jar"
+      - name: Restore and verify the private build input
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/fetch-base-apk.py --repo "$GITHUB_REPOSITORY"
+          python3 scripts/prepare.py
+      - name: Check transitions and native hooks
+        run: |
+          python3 work/carplay-tv-hook/tests/check-transitions.py
+          python3 work/carplay-tv-hook/tests/check-hook-signatures.py
+      - name: Build the unsigned APK
+        env:
+          TV_UNSIGNED: '1'
+          TV_APK_OUTPUT: ${{ github.workspace }}/outputs/douyin-tv-unsigned.apk
+        run: bash work/carplay-tv-hook/build-offline.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: douyin-tv-unsigned
+          path: outputs/douyin-tv-unsigned.apk
+          if-no-files-found: error
+          retention-days: 14

@@ -525,6 +525,10 @@ public final class TvControls implements TvUi.Host {
             if (kind == TvActivities.Kind.MAIN) followCheck(pager);
         }
         syncState(pager, slow, true);
+        if (slow && AppUpdate.supported() && kind == TvActivities.Kind.MAIN && active == this
+                && !interactionBlocked && windowFocus()) {
+            AppUpdate.get(activity).foregroundCheck(this);
+        }
     }
 
     /** Coalesced global-layout work: suppressor, HUD and the source window, at most every 60 ms. */

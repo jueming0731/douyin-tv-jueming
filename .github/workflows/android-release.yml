@@ -1,0 +1,57 @@
+name: Android release
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the verified private draft
+        type: boolean
+        default: false
+      prerelease:
+        description: Mark as prerelease (excluded from in-app updates)
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify the signed draft
+        id: draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sdkmanager 'build-tools;34.0.0'
+          tag="$(python3 scripts/release.py tag)"
+          python3 scripts/release.py verify-release "$tag" --tools "$ANDROID_SDK_ROOT/build-tools/34.0.0"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Publish the verified draft
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.draft.outputs.tag }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          if [[ "$PRERELEASE" == true ]]; then
+            gh release edit "$TAG" --draft=false --prerelease --latest=false
+          else
+            gh release edit "$TAG" --draft=false --prerelease=false --latest
+          fi

@@ -7,8 +7,9 @@ if [ -f "$ROOT/.local/toolchain.env" ]; then source "$ROOT/.local/toolchain.env"
 PROJECT="$ROOT/work/carplay-tv-hook"
 UNSIGNED="${TV_UNSIGNED:-0}"
 if [[ "$UNSIGNED" != 0 && "$UNSIGNED" != 1 ]]; then echo "TV_UNSIGNED must be 0 or 1" >&2; exit 1; fi
-DEFAULT_OUTPUT="$ROOT/outputs/抖音tv版 for 决明-tv6.7.apk"
-if [ "$UNSIGNED" = 1 ]; then DEFAULT_OUTPUT="$ROOT/outputs/抖音tv版 for 决明-tv6.7-unsigned.apk"; fi
+VERSION="$(python3 "$ROOT/scripts/release.py" tag)"
+DEFAULT_OUTPUT="$ROOT/outputs/抖音tv版 for 决明-${VERSION}.apk"
+if [ "$UNSIGNED" = 1 ]; then DEFAULT_OUTPUT="$ROOT/outputs/抖音tv版 for 决明-${VERSION}-unsigned.apk"; fi
 OUTPUT_APK="${TV_APK_OUTPUT:-$DEFAULT_OUTPUT}"
 export JAVA_HOME="${JAVA_HOME:-$ROOT/work/toolchains/jdk-17.0.21+9/Contents/Home}"
 export PATH="$JAVA_HOME/bin:$PATH"
@@ -19,7 +20,7 @@ if [ "$UNSIGNED" = 0 ] && [ ! -f "$KEYSTORE" ]; then echo "Missing existing sign
 export TV_STORE_PASSWORD="${TV_STORE_PASSWORD:-android}"
 export TV_KEY_PASSWORD="${TV_KEY_PASSWORD:-android}"
 TOOLS="$SDK/build-tools/34.0.0"
-BUILD_DIR="$(mktemp -d "$PROJECT/build-tv6.7.XXXXXX")"
+BUILD_DIR="$(mktemp -d "$PROJECT/build-${VERSION}.XXXXXX")"
 mkdir -p "$BUILD_DIR/classes" "$BUILD_DIR/dex" "$ROOT/outputs" "$(dirname "$OUTPUT_APK")"
 python3 - "$PROJECT" "$BUILD_DIR/source-before.json" <<'PYSNAPSHOT'
 import sys,json,hashlib
@@ -27,7 +28,7 @@ from pathlib import Path
 project=Path(sys.argv[1])
 Path(sys.argv[2]).write_text(json.dumps({str(p.relative_to(project)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted((project/'src').rglob('*.java'))}))
 PYSNAPSHOT
-# Build stamp shown in 设置 → 关于 (every build has the same versionName): commit + build time.
+# Build stamp shown in 设置 → 关于: commit + build time.
 STAMP_ID="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo dev)"
 if ! git -C "$ROOT" diff --quiet HEAD -- work/carplay-tv-hook/src 2>/dev/null; then STAMP_ID="$STAMP_ID+"; fi
 STAMP_TIME="$(TZ=Asia/Shanghai date '+%m-%d %H:%M')"
@@ -54,25 +55,18 @@ source_before=json.loads(Path(sys.argv[4]).read_text())
 source_after={str(p.relative_to(project)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted((project/'src').rglob('*.java'))}
 assert source_before==source_after,'Source changed during build; discard this APK and rebuild'
 manifest={'base_sha256':hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest(),'helper_dex_sha256':hashlib.sha256(Path(sys.argv[2]).read_bytes()).hexdigest(),'source_sha256':source_before,'scope':'Full build from prepared decoded APK, current assets and current Java extensions'}
-(project/'source-manifest-tv6.7.json').write_text(json.dumps(manifest,indent=2)+'\n')
+(project/'source-manifest-build.json').write_text(json.dumps(manifest,indent=2)+'\n')
 PY
 "$TOOLS/zipalign" -f 4 "$BUILD_DIR/rebuilt-final.apk" "$BUILD_DIR/aligned-final.apk"
 FINAL_APK="$BUILD_DIR/aligned-final.apk"
 if [ "$UNSIGNED" = 0 ]; then
-  "$TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-pass env:TV_STORE_PASSWORD --key-pass env:TV_KEY_PASSWORD --out "$BUILD_DIR/signed-tv6.7.apk" "$FINAL_APK"
-  FINAL_APK="$BUILD_DIR/signed-tv6.7.apk"
+  "$TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-pass env:TV_STORE_PASSWORD --key-pass env:TV_KEY_PASSWORD --out "$BUILD_DIR/signed.apk" "$FINAL_APK"
+  FINAL_APK="$BUILD_DIR/signed.apk"
   "$TOOLS/apksigner" verify "$FINAL_APK" > "$PROJECT/signature-final.log" 2>&1
 fi
 "$TOOLS/aapt" dump badging "$FINAL_APK" > "$PROJECT/badging-final.txt"
 
-python3 - "$PROJECT/badging-final.txt" <<'PYVERIFY'
-import sys,re
-s=open(sys.argv[1]).read().splitlines()[0]
-assert "name='org.tv.douyin.carplay'" in s,s
-assert "versionCode='9902014'" in s,s
-assert "versionName='9.9.2002-tv.6.7'" in s,s
-print('Package and tv6.7 version verified')
-PYVERIFY
+python3 "$ROOT/scripts/release.py" verify-build "$FINAL_APK" --tools "$TOOLS"
 
 mv "$FINAL_APK" "$OUTPUT_APK"
 printf "Built and package-verified (TV_UNSIGNED=%s): %s\n" "$UNSIGNED" "$OUTPUT_APK"
