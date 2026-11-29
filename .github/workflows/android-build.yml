@@ -21,9 +21,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: 'platforms;android-34 build-tools;34.0.0'
+          log-accepted-android-sdk-licenses: false
       - name: Configure Android tools
         run: |
-          sdkmanager 'platforms;android-34' 'build-tools;34.0.0'
           curl --fail --show-error --silent --location --output "$RUNNER_TEMP/apktool.jar" \
             https://github.com/iBotPeaches/Apktool/releases/download/v3.0.3/apktool_3.0.3.jar
           printf '%s  %s\n' dbf930b076c6b9be08d57c449cacefc3bdd6b71ebd59b3066fc0e1f5b14f9423 "$RUNNER_TEMP/apktool.jar" | sha256sum --check

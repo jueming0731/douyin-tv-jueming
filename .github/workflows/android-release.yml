@@ -34,12 +34,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: 'build-tools;34.0.0'
+          log-accepted-android-sdk-licenses: false
       - name: Verify the signed draft
         id: draft
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sdkmanager 'build-tools;34.0.0'
           tag="$(python3 scripts/release.py tag)"
           python3 scripts/release.py verify-release "$tag" --tools "$ANDROID_SDK_ROOT/build-tools/34.0.0"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
