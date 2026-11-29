@@ -17,12 +17,11 @@ for file in results:
     suite = ET.parse(file).getroot()
     suites.append({"name": suite.attrib["name"], **{
         key: int(suite.attrib[key]) for key in ("tests", "failures", "errors", "skipped")}})
-required = {"NavigationControllerRegressionTest", "TvNavigationIntegrationTest",
-            "SocialMenuIntegrationTest", "TvThemeAssetTest", "Tv720VisualTest",
-            "TvControlsRegressionTest", "ModalActivityRegressionTest",
-            "NativeLiveControlsRegressionTest", "ProfileContentLayoutRegressionTest",
-            "CompactSocialColumnRegressionTest", "HistoryContentRegressionTest",
-            "HistoryFirstFrameIntegrationTest", "ExitConfirmationRegressionTest"}
+required = {"TvControlsRegressionTest", "TvMediaWindowIntegrationTest", "ChannelDirectoryRegressionTest",
+            "ChannelListRegressionTest", "ExitDialogRegressionTest", "TvStyleFormatTest",
+            "TvThemeAssetTest", "V5LayerVisualTest", "ModalActivityRegressionTest",
+            "ModalNavigationRegressionTest", "NativeSectionModelRegressionTest",
+            "SocialActionsRegressionTest", "CommentActionsRegressionTest"}
 if not required <= {s["name"].rsplit(".", 1)[-1] for s in suites}:
     raise SystemExit("Targeted test results are not a complete QA run")
 totals = {key: sum(suite[key] for suite in suites)
@@ -34,16 +33,22 @@ def hashes(files):
             for p in sorted(files)}
 
 
-preview_names = ["native-desktop-chrome.png", "native-desktop-secondary-focus.png",
-                 "native-desktop-primary-focus.png", "native-settings.png",
-                 "native-playerbar.png", "native-tv-720.png", "native-settings-720.png"]
+def target_apk_sha256():
+    """Private base APK restored by scripts/prepare.py (.local/inputs), or the legacy install copy."""
+    for candidate in (root / ".local/inputs/Carplay.apk", root / "work/carplay-install/Carplay.apk"):
+        if candidate.is_file():
+            return sha256(candidate.read_bytes()).hexdigest()
+    return None
+
+
+preview_names = ["v5-channel-list.png", "v5-exit-dialog.png"]
 previews = [qa / "build/previews" / name for name in preview_names]
 dimensions = {str(p.relative_to(root)): list(struct.unpack(">II", p.read_bytes()[16:24]))
               for p in previews}
 report = {
-    "scope": "Computer-only native Android protocol, modal, key routing, two-level TV navigation, social dispatch boundaries, layout and real-font rendering; no TV/ADB or real account/social requests",
+    "scope": "Computer-only Robolectric suite: native Android protocol fixtures, v5 host key routing (TvControls), channel inventory/list, exit confirmation, modal and consent ownership, social dispatch boundaries, layout and real-font rendering of v5 layers; no TV/ADB, no full application run, no real account/social requests",
     "generated_at_utc": datetime.now(timezone.utc).isoformat(),
-    "target_apk_sha256": sha256((root / "work/carplay-install/Carplay.apk").read_bytes()).hexdigest(),
+    "target_apk_sha256": target_apk_sha256(),
     "suites": suites,
     "totals": totals,
     "source_sha256": hashes((root / "work/carplay-tv-hook/src").rglob("*.java")),
@@ -55,7 +60,8 @@ report = {
     "qa_asset_loading": "Gradle packageTvAssets preserves production bytes in fixtures/tv-assets.apk; TvAssetApplication registers it through Android AssetManager; TvThemeAssetTest asserts the actual U+E5D0 glyph and native Canvas pixels",
     "limitations": [
         "Native protocol/geometry fixtures do not establish physical TV decoder performance, successful login, social server acceptance or CDN playback availability.",
-        "Main previews use a neutral native-player fixture; playerbar preview uses an existing retained frame, not a new TV capture.",
+        "Playback commands are recorded by a QualityPolicy probe: a test proves which command a key produces, not that a decoder paused, seeked or showed a frame.",
+        "v5 previews render layers over a neutral native-player fixture colour; they are not television captures and show no real video tint.",
         "Quality/network resolver validation is maintained by the separate quality-source test suite; this report covers the native UI regression suite."]}
 (qa / "build/qa-summary.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
 print(json.dumps({"suites": len(suites), "totals": totals, "report": str(qa / "build/qa-summary.json")}, ensure_ascii=False))

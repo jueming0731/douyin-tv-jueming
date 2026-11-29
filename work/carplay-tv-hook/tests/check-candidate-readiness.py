@@ -3,10 +3,16 @@
 from pathlib import Path
 import subprocess
 import tempfile
+import os
+import shutil
 
 project = Path(__file__).resolve().parents[1]
 root = project.parents[1]
-java = root / 'work/toolchains/jdk-17.0.21+9/Contents/Home/bin'
+configured = os.environ.get('JAVA_HOME')
+compiler = shutil.which('javac')
+java = Path(configured) / 'bin' if configured else Path(compiler).resolve().parent if compiler else None
+if java is None or not (java / 'javac').is_file() or not (java / 'java').is_file():
+    raise SystemExit('Set JAVA_HOME to JDK 17 or newer, or put it on PATH.')
 fixture = r'''
 package org.tv.douyin.patch;
 import java.util.*;

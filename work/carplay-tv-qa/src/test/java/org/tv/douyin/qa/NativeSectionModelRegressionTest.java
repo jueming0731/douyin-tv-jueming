@@ -14,9 +14,9 @@ import static org.junit.Assert.*;
 @Config(sdk=30,manifest=Config.NONE,qualifiers="w1920dp-h1080dp-land-mdpi")
 @LooperMode(LooperMode.Mode.PAUSED)
 public class NativeSectionModelRegressionTest {
- private ActivityController<NavigationControllerRegressionTest.OriginalNavigationActivity> controller;
- private NavigationControllerRegressionTest.OriginalNavigationActivity app;
- @Before public void start(){controller=Robolectric.buildActivity(NavigationControllerRegressionTest.OriginalNavigationActivity.class).setup().windowFocusChanged(true);app=controller.get();layout();}
+ private ActivityController<MainActivityFixture> controller;
+ private MainActivityFixture app;
+ @Before public void start(){controller=Robolectric.buildActivity(MainActivityFixture.class).setup().windowFocusChanged(true);app=controller.get();layout();}
  @After public void stop(){controller.pause().stop().destroy();}
  private void layout(){View root=app.getWindow().getDecorView();root.measure(View.MeasureSpec.makeMeasureSpec(1920,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(1080,View.MeasureSpec.EXACTLY));root.layout(0,0,1920,1080);}
  @Test public void selectedPrimaryReadsNativeModelEvenWhenAllOriginalViewFlagsAreFalse(){for(int i=0;i<app.j.S.size();i++)app.j.S.valueAt(i).setSelected(false);app.j.V=8;app.j.Q=new Object();assertEquals("直播",NativeActions.selectedSection(app));assertTrue(NativeActions.isSectionSelected(app,"直播"));assertFalse(NativeActions.isSectionSelected(app,"首页"));assertFalse(app.k());assertFalse(NativeActions.isHomeForeground(app));}

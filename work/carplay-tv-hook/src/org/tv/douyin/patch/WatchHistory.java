@@ -33,6 +33,8 @@ public final class WatchHistory {
         if(context==null)return;
         SharedPreferences next=context.getApplicationContext().getSharedPreferences(PREFS,Context.MODE_PRIVATE);
         if(preferences==next)return;
+        if(preferences!=null)flush();
+        synchronized(WRITE_LOCK){writtenVersion=-1;}dirty=false;scheduled=false;MAIN.removeCallbacks(WRITE);
         preferences=next;records.clear();lastRecordedAid="";lastRecordedUptime=0;version++;
         try{
             String encoded=preferences.getString(KEY,"[]");if(encoded==null||encoded.length()>512000)return;
@@ -45,7 +47,8 @@ public final class WatchHistory {
                 if(!validId(aid)||time<=0||!seen.add(aid))continue;
                 records.add(new Entry(aid,text(item.optString("title",""),600),text(item.optString("author",""),120),cover(item.optString("cover","")),time));
             }
-            Collections.sort(records,(a,b)->Long.compare(b.watchedAt,a.watchedAt));
+            // Persisted most-recent-first; never re-sort by wall clock (a TV clock correction would
+            // otherwise push the newest entries to the bottom and evict them first).
             while(records.size()>LIMIT)records.remove(records.size()-1);
         }catch(Exception invalid){records.clear();}
     }
@@ -84,9 +87,39 @@ public final class WatchHistory {
             return Boolean.TRUE.equals(type.getMethod("c",Activity.class,String.class).invoke(router,activity,route));
         }catch(ReflectiveOperationException|RuntimeException unavailable){return false;}
     }
-    private static void persist(){
-        try{JSONArray data=new JSONArray();for(Entry entry:records){JSONObject item=new JSONObject();item.put("aid",entry.aid);item.put("title",entry.title);item.put("author",entry.author);item.put("cover",entry.cover);item.put("watched_at",entry.watchedAt);data.put(item);}preferences.edit().putString(KEY,data.toString()).apply();}
-        catch(Exception unavailable){}
+    // Writes are coalesced and off the main thread: record() runs at every first frame, and
+    // serialising up to 120 entries (long signed cover URLs) on the UI thread each time made every
+    // switch heavier the more had been watched.
+    private static final long WRITE_DELAY_MS=2000;
+    private static final android.os.Handler MAIN=new android.os.Handler(Looper.getMainLooper());
+    private static final java.util.concurrent.Executor WRITER=java.util.concurrent.Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"tv-watch-history");t.setDaemon(true);t.setPriority(Thread.MIN_PRIORITY);return t;});
+    private static final Object WRITE_LOCK=new Object();
+    private static long writtenVersion=-1;
+    private static boolean dirty,scheduled;
+    private static final Runnable WRITE=WatchHistory::writeLater;
+    private static void persist(){dirty=true;if(scheduled)return;scheduled=true;MAIN.postDelayed(WRITE,WRITE_DELAY_MS);}
+    private static void writeLater(){
+        final SharedPreferences target;final List<Entry> snapshot;final long at;
+        synchronized(WatchHistory.class){scheduled=false;if(!dirty||preferences==null)return;dirty=false;target=preferences;snapshot=new ArrayList<>(records);at=version;}
+        WRITER.execute(()->write(target,snapshot,at,false));
+    }
+    /** Writes pending history now and synchronously (before the process ends; tests). */
+    public static synchronized void flush(){
+        MAIN.removeCallbacks(WRITE);scheduled=false;
+        if(!dirty||preferences==null)return;
+        dirty=false;write(preferences,new ArrayList<>(records),version,true);
+    }
+    private static void write(SharedPreferences target,List<Entry> snapshot,long at,boolean now){
+        try{
+            JSONArray data=new JSONArray();
+            for(Entry entry:snapshot){JSONObject item=new JSONObject();item.put("aid",entry.aid);item.put("title",entry.title);item.put("author",entry.author);item.put("cover",entry.cover);item.put("watched_at",entry.watchedAt);data.put(item);}
+            synchronized(WRITE_LOCK){
+                if(at<=writtenVersion)return; // an older snapshot never overwrites a newer write
+                writtenVersion=at;
+                SharedPreferences.Editor editor=target.edit().putString(KEY,data.toString());
+                if(now)editor.commit();else editor.apply();
+            }
+        }catch(Exception unavailable){}
     }
     private static boolean validId(String id){return id!=null&&id.matches("[0-9]{1,32}");}
     private static String text(String value,int maximum){String result=value==null?"":value.replaceAll("[\\p{Cntrl}\\s]+"," ").trim();return result.length()>maximum?result.substring(0,maximum):result;}

@@ -104,7 +104,11 @@ public final class MediaSourceResolver {
     private static Handler main(){return new Handler(Looper.getMainLooper());}
     public static String summary(){return summary;}
     /** Native account mutation hook: invalidates anonymous readiness without reading account data. */
-    public static void onAccountChanged(){readinessEpoch.incrementAndGet();}
+    /** Native account mutation hook (setCurUser/updateCurUser/setLogin/clearUser). updateCurUser also
+     * fires on every profile refresh of the SAME account: only a real identity change (logged out,
+     * logged in, another uid) starts a new readiness scope, or every refresh would invalidate the
+     * video that is playing. */
+    public static void onAccountChanged(){observeReadinessAccount();}
     static boolean isReadinessScope(long scope){return observeReadinessAccount()&&scope==readinessEpoch.get();}
     /** Public account identity only, held in memory; never credentials, headers, URLs or logging. */
     private static boolean observeReadinessAccount(){
@@ -113,11 +117,18 @@ public final class MediaSourceResolver {
             if(!Boolean.TRUE.equals(invoke(manager,"isLogin")))identity="logged-out";
             else{Object user=invoke(manager,"getCurUser"),uid=user==null?null:invoke(user,"getUid");if(uid instanceof String&&!((String)uid).isEmpty())identity="logged-in:"+(String)uid;}
         }catch(Exception unavailable){/* Unknown account state cannot reuse a former account's readiness. */}
-        synchronized(ACCOUNT_SCOPE_LOCK){if(!Objects.equals(identity,readinessAccount)){readinessAccount=identity;readinessEpoch.incrementAndGet();}return identity!=null;}
+        synchronized(ACCOUNT_SCOPE_LOCK){
+            // Unknown (user object briefly null during a refresh, or unreadable): keep the last known
+            // account; only a positively different identity is an account change.
+            if(identity==null)return readinessAccount!=null;
+            if(!identity.equals(readinessAccount)){readinessAccount=identity;readinessEpoch.incrementAndGet();}
+            return true;
+        }
     }
 
+    public static boolean beforePlay(Object manager,Object aweme,int position,String attach,float speed){return gatePlay(manager,aweme,position,attach,speed);}
     /** Short async gate before native w(): original Play executes once, never again after its first frame. */
-    public static boolean beforePlay(Object manager,Object aweme,int position,String attach,float speed){
+    private static boolean gatePlay(Object manager,Object aweme,int position,String attach,float speed){
         if(Boolean.TRUE.equals(nativeReplay.get()))return false;
         NativeRequestGuard.onPlayRequested(aweme,attach);
         cancelPendingPlay();
@@ -142,7 +153,7 @@ public final class MediaSourceResolver {
     public static boolean hasPendingPlay(){synchronized(LOCK){return waitingPlay!=null;}}
     public static boolean pendingPaused(){synchronized(LOCK){return waitingPlay!=null&&waitingPlay.paused;}}
     public static void cancelPendingPlay(){synchronized(LOCK){PendingPlay p=waitingPlay;waitingPlay=null;playSequence++;if(p!=null&&p.timeout!=null)main().removeCallbacks(p.timeout);}}
-    /** Native stop may reference an old holder. Only cancel the matching pending item/scene. */
+    /** Native stop may reference an old holder. Only cancel the matching pending item. */
     public static void onNativeStop(String attach,String id){NativeRequestGuard.cancelCurrent(attach,id);synchronized(LOCK){PendingPlay p=waitingPlay;if(p!=null&&(attach==null||attach.isEmpty()||attach.equals(p.attach))&&(id==null||id.isEmpty()||id.equals(p.id)))cancelPendingPlay();RefreshRequest r=refreshing;if(r!=null&&(attach==null||attach.isEmpty()||attach.equals(r.attach))&&(id==null||id.isEmpty()||id.equals(r.id)))cancelRefreshLocked();}}
     public static void invalidateWindow(){NativeRequestGuard.cancelCurrent();cancelPendingPlay();synchronized(LOCK){readinessEpoch.incrementAndGet();cancelRefreshLocked();generation++;currentVideo.clear();currentId=null;currentReady=false;readySession=-1;visibleWindow=null;batches.clear();desired.clear();pending.clear();if(active!=null)active.cancel(true);}NativePreload.cancel();QualityPolicy.invalidatePlaybackSnapshot();}
     public static void qualityChanged(){NativeRequestGuard.onQualityChanged();NativePreload.cancel();PendingPlay p;boolean automatic=QualityPolicy.getQuality(null)==QualityPolicy.AUTO;synchronized(LOCK){qualityRevision++;readinessEpoch.incrementAndGet();if(active!=null&&"readiness".equals(active.phase)){active.readinessAborted=true;active.cancelCall();}cancelRefreshLocked();p=waitingPlay;if(automatic)clearSourceRequests();}if(p!=null&&automatic)main().post(()->finishPlay(p,false));else if(!automatic)prefetchNextMedia();}

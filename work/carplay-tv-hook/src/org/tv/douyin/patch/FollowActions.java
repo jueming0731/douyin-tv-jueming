@@ -20,7 +20,9 @@ public final class FollowActions {
         public final String key,title;
         public final int index;
         final long roomId;
-        private Item(String key,String title,int index,long roomId){this.key=key;this.title=title;this.index=index;this.roomId=roomId;}
+        /** The native Room (cover, title, viewers) of this followed live; read-only. */
+        public final Object room;
+        private Item(String key,String title,int index,long roomId,Object room){this.key=key;this.title=title;this.index=index;this.roomId=roomId;this.room=room;}
     }
     static final class State {
         final Object component,list;
@@ -43,7 +45,7 @@ public final class FollowActions {
                     title=nickname instanceof CharSequence?nickname.toString().trim():"";
                 }
                 if(title.isEmpty())title="关注的直播";
-                result.add(new Item(key(state,id),title,index,id));
+                result.add(new Item(key(state,id),title,index,id,room));
             }
             return Collections.unmodifiableList(result);
         }catch(ReflectiveOperationException|RuntimeException unavailable){return Collections.emptyList();}

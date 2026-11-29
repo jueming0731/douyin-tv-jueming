@@ -50,29 +50,18 @@ tv6.4 经用户授权覆盖安装并启动，版本 `9902011 / 9.9.2002-tv.6.4`�
 
 详细问题、旧实现失败证据与验证见 [tv6.4 深度检查](../../docs/tv6.4-深度检查.md)及 [审计记录](tv6.4-audit/)。
 
-## 当前代码
+## 当前代码（v5 分支 feat/tv-redesign-v5）
 
-- `src/org/tv/douyin/patch/TvControls.java`：Activity 生命周期和遥控按键分流。
-- `NativeActions.java`、`NavigationController.java`：按原生栏目模型切换页面，分开管理焦点和已选栏目。
-- `DesktopChrome.java`、`NavViewport.java`：贴左窄双栏、品牌下账号头像、底部独立退出入口和视频等比退让；界面去掉搜索与免费看剧入口。
-- `NativeAccount.java`：读取真实登录状态、复用原生头像缓存和占位图，调用原生账号入口与登录取消，不读取或复制登录凭据。
-- `ProfileActions.java`、`ProfileContentLayout.java`、`WatchHistory.java`、`HistoryContent.java`：原生点赞/收藏分类、当前“我的”全宽网格、本机有界观看历史和原生详情重开。
-- `FollowActions.java`：关注页已加载直播房间的遥控入口；发现和直播二级仍由各自原生栏目模型驱动。
-- `PlayerBar.java`、`PlaybackHud.java`：当前短视频播放页专用的透明底栏、点赞→评论→收藏、原地下展设置和菜单专属播放信息；直播及网格/历史列表不打开此底栏。
-- `CommentActions.java`、`CommentDrawer.java`、`RightViewport.java`：复用原生评论窗口、回复与分页；右侧阅读抽屉及左侧等比视频。
-- `ModalNavigation.java`：原生搜索、登录 Activity 和协议 Dialog 的焦点操作。
-- `PrivacyControls.java`：原始隐私弹窗的明确同意 / 不同意选择。
-- `TransitionPolicy.java`：沿用原生平滑翻页；真实首帧后等待稳定绘制，再一次移除不透明封面，取消封面淡出并保护旧绑定回调。
-- `AutoAdvance.java`：原版持久化自动连播状态和导航 / 菜单操作期间的临时切片阻止。
-- `FeedModes.java`：混合 / 横屏 / 竖屏推荐。
-- `QualityPolicy.java`：合并列表与独立主地址，按硬解能力选择；精确识别 AsyncPlayer 内部解码器，将实际尺寸与真实首帧分开，按当前视频/会话完成观看记录与播放就绪。
-- `MediaSourceResolver.java`、`NativePreload.java`：后台整理整批已有媒体信息；补源维持当前加后两条，真实首帧就绪后在原生共享缓存中预载下一条前缀；遵守画质档位，取消过时任务。
-- `NativeRequestGuard.java`：原生重定向回调执行时复核来源与请求代次，旧回调不作用于新视频；有限同档恢复后普通传输失败使用播放错误，真实平台安全判定继续保留。
-- `PlaybackLayout.java`、`AspectSizing.java`：按实际容器适配画面，完整或裁切，无拉伸。
-- `TvTheme.java`：真实 Material 字体图标与清晰焦点。`TvPanel.java` 是停用的旧抽屉兼容代码，主界面不再调用。
-- `SocialActions.java`、`CompactSocialColumn.java`：当前视频原生点赞/收藏；右列按实际可见内容缩小并居中，排除“更多”与空占位，按实际底栏边界避让。
+v5 界面按 [tv-redesign-v5.html](../../docs/tv-redesign-v5.html) 重写，旧的左侧双栏导航、统一底栏、评论抽屉、本机历史页、“我的”全宽布局和紧凑社交列代码已删除。只经过源码/smali 阅读、离线编译和 Robolectric fixture 测试，没有在完整应用或电视上运行。
 
-所有 Java 文件都在上面的 `src/org/tv/douyin/patch` 子目录。
+- 宿主与契约：`TvControls.java`（smali 入口 install/key/release，图层栈、按键路由、提示条）、`TvUi.java`（Layer/Host 契约）、`TvStyle.java`（视觉令牌与构件）、`TvActivities.java`（Activity 分类与 intent 参数）、`LegacyChromeSuppressor.java`（隐藏旧车机界面，只改透明度/高度）。
+- 全屏与面板：`FullscreenHud.java`（右侧信息列、文案、暂停/进度、爱心、按键提示、关注头像条、只看 @某某）、`VideoPanel.java` + `VideoActions.java`（右侧面板与当前视频原生动作）、`CommentSession.java` + `CommentActions.java`（隐藏原生评论窗口并读取其数据）、`SocialActions.java`。
+- 频道：`ChannelList.java`、`ChannelDirectory.java`（原生板块/标签模型与切换）、`ExitDialog.java`、`NativeActions.java`、`FollowActions.java`、`LiveEntry.java`。
+- 整页：`GridPage.java`、`ProfilePage.java`、`NativeLists.java`（作品/点赞/收藏/话题/音乐/关注列表）、`SearchPage.java` + `NativeSearch.java`、`SettingsPage.java`、`LoginPage.java`（只有扫码）、`LiveRoom.java`（直播间）。
+- 保留的原生桥：`NativeAccount.java`、`HistoryImages.java`、`WatchHistory.java`、`ProfileActions.java`、`ModalNavigation.java`、`PrivacyControls.java`、`FollowContent.java`（只剩 smali 调用的空实现）、`TvTheme.java`（图标字体）。
+- 播放核心（未因 v5 改变规则）：`TransitionPolicy.java`、`AutoAdvance.java`、`FeedModes.java`、`QualityPolicy.java`、`MediaSourceResolver.java`、`NativePreload.java`、`NativeRequestGuard.java`、`PublicMediaHeaders.java`、`PlaybackLayout.java`、`AspectSizing.java`、`InlineDualPlayer.java` 及独立播放器相关类。
+
+所有 Java 文件都在 `src/org/tv/douyin/patch`。smali 调用的 48 个 public static 帮助方法由 `tests/check-hook-signatures.py` 检查。
 
 ## 在当前工作区构建
 
@@ -93,26 +82,16 @@ bash work/carplay-tv-hook/build-offline.sh
 
 ## 当前交互依据
 
-完整规则、确认历史、按键矩阵、动画和预加载边界保存在 [电视端交互设计](../../docs/电视端交互设计.md)，以该文档为准。历史迟到刷新、真实首帧到持久化及显示链路均已回归通过；真实电视体验仍需后续安装验证。
+完整规则以 [电视端交互设计](../../docs/电视端交互设计.md)（v5 约定）为准；v5 之前的规则归档在 [archive/电视端交互设计-tv6.7.md](../../docs/archive/电视端交互设计-tv6.7.md)。v5 要点：
 
-- 播放和暂停均为上下切视频、左右跳转进度、确定暂停/恢复。返回呼起导航；导航打开时返回仍收起导航。
-- 左栏定位当前原生板块；一级右进二级，二级左回一级，再按右选择当前栏目并移交内容焦点，不顺带点击卡片或快进。空闲约 4.5 秒收起导航。
-- 品牌下是 64px 原生圆头像，未登录显示占位和“点击登录”。从首个一级项按上到账号，确定/右进入原生账号或登录；登录独占遥控器，返回调用其原生取消路径。
-- 左栏底部独立“退出应用”：确定/右才弹确认，默认取消；返回取消后仍停在退出入口。此规则取代“导航返回直接弹退出”的暂定方案和旧版设置里的退出入口。
-- 去掉搜索/免费看剧；“我的”只有点赞、收藏、历史记录。前两项使用原生账号列表；历史从 tv6.2 起在本机记录实际出画面的视频，不宣称云端同步，不记录预载项。
-- 当前“我的”隐藏原生个人资料栏及页内栏目，点赞/收藏的原列表铺满内容区，历史也用全宽；原生列表、监听器、登录和可见性保持不变，作者页不受影响，离场恢复布局。头像仍在左导航品牌下方。
-- 历史写入由当前内部解码器的真实首帧触发，每会话一次，主线程执行前再次核对当前视频；同尺寸视频不依赖尺寸变化通知。已显示列表按变更版本刷新，迟到记录不必重进页面；真首帧 → prefs → 列表显示回归通过。升级保留已有本机记录，旧版因回调错误漏记的观看无法追溯补回，升级后真正出首帧的新视频正常记录。
-- 关注顶部直播头像条不再挤压视频；保留其真实直播房间的显式遥控入口。发现、直播读取各自的原生二级模型和回调，内容焦点只给当前原生子页。
-- 当前短视频播放页按菜单打开统一底栏、固定聚焦点赞，社交动作按点赞→评论→收藏排列。直播、发现/个人网格及本机历史列表不打开短视频底栏，离开短视频页时收起。方向键只在底栏内移动；返回/菜单关闭。设置在原地下展，确认实际设置值后应用并关闭。
-- 评论使用原生窗口，右侧宽 620/1920，视频等比缩到左侧。上下逐项、左右每次四项；确定展开原生回复或错误重试。返回/菜单关闭后同视频回到底栏评论焦点，视频或页面已变化则不恢复旧焦点。没有新增发评论或自动点赞功能。
-- 右上角只随底栏显示实际解码尺寸和可取得的源帧率/码率，未知为 —。评论打开时底栏与 HUD 收起；去掉原视频右侧“更多”。
-- 右侧社交列默认缩至原尺寸的 60%，按真正可见的头像、图标、文字边界居中，隐藏占位不计入；点赞动画不使整列跳动。只有可见底栏可能遮挡时才上移，遵守导航和评论造成的父容器变换。
-- 原生隐私、登录、协议、输入法窗口先获取按键；导航、底栏、评论或退出确认期间临时阻止自动切片，不改用户连播偏好。关闭按键和抬键不穿透下一层。
-- 修正真实 Dialog 吞掉 UP 后误吞下一次新 Back：评论和退出确认按 key/downTime 识别同一次按键。关闭评论回到底栏后，第一个新 Back 关闭底栏，第二个新 Back 打开导航；新增 6 项 QA 已包含在 UI 总数。
+- 全屏：上下换一条，左右快退/快进 10 秒，确定暂停，长按确定点赞；菜单打开右侧面板，返回打开左侧频道列表。
+- 频道列表里按返回弹出“退出抖音？”，默认“取消”，选“退出”后按确定才退出。
+- 原生隐私、登录、协议窗口先拿按键；任何图层打开时暂停自动连播、不升级播放源。
+- 登录只有扫码，协议勾选前二维码被遮住；原包没有手机号登录。
 
 ## 渲染与播放准备
 
-导航占 344/1920 屏宽，位移 / 等比缩放约 180ms；底栏收起 118px、展开约 260px，过渡 150–180ms。动画中不每帧重新布局，不创建视频截图，不使用实时模糊或第二个播放器。
+v5：面板滑入 180ms、收起 150ms，只动位移和透明度；右侧面板打开时视频只做合成层等比缩放（系数 (W−640)/W），不重建解码画面。动画中不每帧重新布局，不使用实时模糊。（tv6.x 的 344px 导航与 118/260px 底栏已随旧界面删除。）
 
 手动 720P / 1080P 按目标选源并用于预加载；缺档时回退并说明。自动使用原生策略，“最高”是独立选项。播放前补源等待窗口配置为 1500ms，主线程调度和原生调用使它不能作为端到端硬截止；已出首帧后不会因晚到高清结果自动 Stop → Play。显式改画质仍可重载，并保存播放位置和暂停意图。
 
