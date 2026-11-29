@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage or verify a GitHub Release built from the private Android TV project."""
+"""Stage or verify signed GitHub Releases and maintainer-only build inputs."""
 import argparse
 import hashlib
 import json
@@ -16,9 +16,8 @@ REPO = "jueming0731/douyin-tv-jueming"
 PACKAGE = "org.tv.douyin.carplay"
 CERT = "73bde0fbf0140b945d52ec33607897c6d977b38aef43cb4dda17153a85b86124"
 APK = "douyin-tv.apk"
-UNSIGNED = "douyin-tv-unsigned.apk"
 MANIFEST = "update.json"
-ARTIFACT = "douyin-tv-unsigned"
+BUILD_INPUTS = "build-inputs-tv6.7"
 
 
 def output(*args):
@@ -69,17 +68,37 @@ def payload(apk):
         return result
 
 
-def build_run(run_id):
-    run = json.loads(gh("run", "view", str(run_id), "--json",
-                        "workflowName,headBranch,headSha,conclusion,event"))
-    if (run["workflowName"], run["headBranch"], run["conclusion"]) != ("Android build", "main", "success"):
-        raise ValueError("Choose a successful Android build run on main")
-    if run["event"] not in ("push", "workflow_dispatch"):
-        raise ValueError("Release builds must come from a main push or a manual main run")
-    return run["headSha"]
+def build_run(run_id, attempt=None):
+    if type(run_id) is not int or run_id <= 0 or (attempt is not None and (type(attempt) is not int or attempt <= 0)):
+        raise ValueError("Invalid build run ID or attempt")
+    selection = ("--attempt", str(attempt)) if attempt is not None else ()
+    run = json.loads(gh("run", "view", str(run_id), *selection, "--json",
+                        "workflowName,headBranch,headSha,conclusion,event,attempt"))
+    if (run["workflowName"], run["headBranch"], run["conclusion"], run["event"]) != (
+            "Android build", "main", "success", "workflow_dispatch"):
+        raise ValueError("Choose a successful manually staged Android build on main")
+    return run["headSha"], run["attempt"]
 
 
-def verify_apk(apk, unsigned, tools, run_id, commit):
+def require_build_draft(repo=REPO):
+    release = json.loads(output("gh", "release", "view", BUILD_INPUTS, "--repo", repo, "--json", "isDraft"))
+    if not release["isDraft"]:
+        raise ValueError(f"Keep {BUILD_INPUTS} as a maintainer-only draft")
+
+
+def build_asset(run_id, attempt):
+    return f"douyin-tv-unsigned-{run_id}-{attempt}.apk"
+
+
+def upload_build(args):
+    require_build_draft()
+    with tempfile.TemporaryDirectory() as tmp:
+        apk = Path(tmp) / build_asset(args.run_id, args.attempt)
+        shutil.copyfile(args.apk, apk)
+        gh("release", "upload", BUILD_INPUTS, str(apk))
+
+
+def verify_apk(apk, unsigned, tools, run_id, attempt, commit):
     declared_version = version(commit)
     package_metadata(apk, tools, declared_version)
     package_metadata(unsigned, tools, declared_version)
@@ -101,13 +120,15 @@ def verify_apk(apk, unsigned, tools, run_id, commit):
     return {
         "schema": 1, "packageName": PACKAGE, "versionCode": code, "versionName": name,
         "tag": tag, "apk": APK, "size": apk.stat().st_size, "sha256": digest,
-        "sourceCommit": commit, "buildRunId": run_id,
+        "sourceCommit": commit, "buildRunId": run_id, "buildRunAttempt": attempt,
     }
 
 
-def download_build(run_id, folder):
-    gh("run", "download", str(run_id), "--name", ARTIFACT, "--dir", str(folder))
-    return folder / UNSIGNED
+def download_build(run_id, attempt, folder):
+    require_build_draft()
+    asset = build_asset(run_id, attempt)
+    gh("release", "download", BUILD_INPUTS, "--pattern", asset, "--dir", str(folder))
+    return folder / asset
 
 
 def verify_release(args):
@@ -129,12 +150,11 @@ def verify_release(args):
         folder = Path(tmp)
         gh("release", "download", tag, "--pattern", APK, "--pattern", MANIFEST, "--dir", str(folder))
         metadata = json.loads((folder / MANIFEST).read_text())
-        run_id = metadata["buildRunId"]
-        if type(run_id) is not int or run_id <= 0:
-            raise ValueError("Invalid build run ID")
-        if build_run(run_id) != commit:
-            raise ValueError("Release draft does not point to the verified main build commit")
-        expected = verify_apk(folder / APK, download_build(run_id, folder), args.tools, run_id, commit)
+        run_id, attempt = metadata["buildRunId"], metadata["buildRunAttempt"]
+        if build_run(run_id, attempt) != (commit, attempt):
+            raise ValueError("Release draft does not point to the verified main build attempt")
+        unsigned = download_build(run_id, attempt, folder)
+        expected = verify_apk(folder / APK, unsigned, args.tools, run_id, attempt, commit)
         if metadata != expected:
             raise ValueError("Release metadata does not match the verified APK")
         stable = json.loads(gh("release", "list", "--exclude-drafts", "--exclude-pre-releases",
@@ -144,6 +164,9 @@ def verify_release(args):
             previous = json.loads(gh("release", "download", latest, "--pattern", MANIFEST, "--output", "-"))
             if code <= previous["versionCode"]:
                 raise ValueError(f"Android versionCode must exceed the current official release {latest}")
+    if args.github_output:
+        with args.github_output.open("a") as github_output:
+            github_output.write(f"staged_apk={build_asset(run_id, attempt)}\n")
     print(f"Verified {tag}, Android versionCode {code}, main commit {commit}")
 
 
@@ -157,12 +180,10 @@ def push_release_tag(commit, tag):
 
 
 def stage(args):
-    if json.loads(output("gh", "repo", "view", REPO, "--json", "visibility"))["visibility"] != "PRIVATE":
-        raise ValueError("This staging workflow expects private APK distribution")
     local = json.loads((ROOT / ".local/toolchain.json").read_text())
     tools = Path(local["ANDROID_SDK_ROOT"]) / "build-tools/34.0.0"
     os.environ["JAVA_HOME"] = local["JAVA_HOME"]
-    commit = build_run(args.run_id)
+    commit, attempt = build_run(args.run_id)
     if commit != output("git", "rev-parse", "HEAD"):
         raise ValueError("Run staging from a checkout of the selected main build commit")
     declared_version = version(commit)
@@ -173,7 +194,7 @@ def stage(args):
     notes_body = args.notes.read_text().rstrip()
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
-        unsigned = download_build(args.run_id, folder)
+        unsigned = download_build(args.run_id, attempt, folder)
         package_metadata(unsigned, tools, declared_version)
         apk = folder / APK
         env = os.environ.copy()
@@ -185,7 +206,7 @@ def stage(args):
             "--ks-pass", "env:TV_STORE_PASSWORD", "--key-pass", "env:TV_KEY_PASSWORD",
             "--out", str(apk), str(unsigned),
         ], env=env, check=True)
-        metadata = verify_apk(apk, unsigned, tools, args.run_id, commit)
+        metadata = verify_apk(apk, unsigned, tools, args.run_id, attempt, commit)
         args.output.mkdir(parents=True)
         apk = Path(shutil.copyfile(apk, args.output / APK))
     manifest = args.output / MANIFEST
@@ -197,7 +218,7 @@ def stage(args):
         notes.write_text(notes_body + "\n\n" + disclaimer.replace("# ", "## ", 1))
         gh("release", "create", tag, str(apk), str(manifest), "--draft", "--verify-tag",
            "--title", f"抖音电视版 {tag}", "--notes-file", str(notes))
-    print(f"Signed APK and manifest staged in private Release {tag}: {args.output}")
+    print(f"Signed APK and manifest staged in Release draft {tag}: {args.output}")
 
 
 def main():
@@ -210,6 +231,11 @@ def main():
     draft = commands.add_parser("verify-release")
     draft.add_argument("tag")
     draft.add_argument("--tools", required=True, type=Path)
+    draft.add_argument("--github-output", type=Path)
+    upload = commands.add_parser("upload-build")
+    upload.add_argument("run_id", type=int)
+    upload.add_argument("attempt", type=int)
+    upload.add_argument("apk", type=Path)
     sign = commands.add_parser("stage")
     sign.add_argument("run_id", type=int)
     sign.add_argument("--notes", required=True, type=Path)
@@ -222,6 +248,8 @@ def main():
             package_metadata(args.apk.resolve(), args.tools, version())
         elif args.command == "verify-release":
             verify_release(args)
+        elif args.command == "upload-build":
+            upload_build(args)
         else:
             stage(args)
     except (OSError, ValueError, KeyError, AttributeError, subprocess.CalledProcessError) as error:

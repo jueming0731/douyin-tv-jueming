@@ -525,7 +525,7 @@ public final class TvControls implements TvUi.Host {
             if (kind == TvActivities.Kind.MAIN) followCheck(pager);
         }
         syncState(pager, slow, true);
-        if (slow && AppUpdate.supported() && kind == TvActivities.Kind.MAIN && active == this
+        if (slow && AppUpdate.supported(activity) && kind == TvActivities.Kind.MAIN && active == this
                 && !interactionBlocked && windowFocus()) {
             AppUpdate.get(activity).foregroundCheck(this);
         }

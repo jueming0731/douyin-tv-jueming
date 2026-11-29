@@ -43,7 +43,7 @@
 -                <action android:name="com.aweme.action.FEED_INSERT"/>
 -                <category android:name="android.intent.category.DEFAULT"/>
 +<?xml version='1.0' encoding='utf-8'?>
-+<manifest xmlns:android="http://schemas.android.com/apk/res/android" android:compileSdkVersion="29" android:compileSdkVersionCodename="10" package="org.tv.douyin.carplay" platformBuildVersionCode="29" platformBuildVersionName="10" android:versionCode="9902017" android:versionName="1.0.0">
++<manifest xmlns:android="http://schemas.android.com/apk/res/android" android:compileSdkVersion="29" android:compileSdkVersionCodename="10" package="org.tv.douyin.carplay" platformBuildVersionCode="29" platformBuildVersionName="10" android:versionCode="9902018" android:versionName="1.0.1">
 +    <uses-permission android:name="android.permission.INTERNET" />
 +    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 +    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
@@ -3214,8 +3214,8 @@
  versionInfo:
 -  versionCode: 9902002
 -  versionName: 9.9.2002
-+  versionCode: 9902017
-+  versionName: 1.0.0
++  versionCode: 9902018
++  versionName: 1.0.1
  resourcesInfo:
    packageId: 127
  doNotCompress:

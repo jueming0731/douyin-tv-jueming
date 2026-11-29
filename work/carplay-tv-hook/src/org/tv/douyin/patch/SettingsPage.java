@@ -40,7 +40,7 @@ import java.util.List;
  * <li>账号 — "已登录：昵称" (OK opens our 我的 page: host.openPage("profile")) or
  * "未登录 · 按确定扫码登录" (OK: {@link TvUi.Host#requireLogin()}). Hidden when
  * {@link NativeAccount#read} reports the account API unavailable.</li>
- * <li>软件更新和更新令牌 — 私有 Release 检查、下载和系统安装。</li>
+ * <li>软件更新 — 检查正式 Release、下载和系统安装。</li>
  * <li>关于 — "抖音电视版 · &lt;versionName&gt;" from PackageManager (not focusable).</li>
  * </ul>
  *
@@ -251,14 +251,10 @@ public final class SettingsPage implements TvUi.Layer {
             String value = account.loggedIn ? (account.nickname.isEmpty() ? "已登录" : "已登录：" + account.nickname) : "未登录 · 按确定扫码登录";
             out.add(new Row("account", R_ROW, "person", "账号", value, this::accountAction));
         }
-        if (AppUpdate.supported()) {
+        if (AppUpdate.supported(activity)) {
             AppUpdate updates = AppUpdate.get(activity);
             out.add(new Row("update", R_ROW, "autorenew", "软件更新", updates.label(),
-                    () -> updates.activate(activity, host)));
-            if (updates.configured()) {
-                out.add(new Row("update-token", R_ROW, "lock", "更新令牌", "更换或清除",
-                        () -> updates.configure(activity, host)));
-            }
+                    () -> updates.activate(activity, host, this)));
         }
         String about = TextUtils.isEmpty(version) ? ABOUT_PREFIX : ABOUT_PREFIX + " · " + version;
         out.add(new Row("about", R_INFO, "info", "关于", about, null));

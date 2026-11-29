@@ -12,7 +12,7 @@ Watch Douyin on Android TV with your remote. Browse videos in full screen, switc
 
 ## Install
 
-1. Download `douyin-tv.apk` from Releases or get a copy from the maintainer. GitHub downloads require access to this private repository.
+1. Download the signed `douyin-tv.apk` using the link above.
 2. Transfer the APK to your TV and open it with the system installer. The APK is already signed and ready to install.
 3. Open **抖音电视版** from your TV's app list. You can install it over an earlier build with the same package name and signing certificate.
 
@@ -30,9 +30,9 @@ Your TV must support 32-bit ARM apps (`armeabi-v7a`).
 
 ## Updates
 
-Open **Settings (设置) → Software update (软件更新)** and add a read-only GitHub token for this repository. The app checks for official releases while it is in the foreground. Download an available update in Settings, then confirm installation in Android. You can also upgrade manually with a newer signed APK. [Update and token setup guide (Chinese)](docs/发布与更新.md)
+If you use 1.0.0 or an earlier build, install the APK above over your existing app once. Starting with 1.0.1, the app checks this repository for new stable Releases without a GitHub login or token. Select the update in **Settings (设置) → Software update (软件更新)**, then confirm in the Android installer when the download finishes. [Update guide (Chinese)](docs/发布与更新.md)
 
-**1.0.0 is the first distribution release.** The APK build, signature, and offline UI checks passed. Installation, continuous playback, and video transitions still need testing on a TV. [Project status (Chinese)](docs/项目状态.md)
+See the [project status (Chinese)](docs/项目状态.md) for the scope of TV testing for installation, continuous playback, and video transitions.
 
 ## Build and release
 

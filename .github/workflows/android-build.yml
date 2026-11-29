@@ -4,15 +4,21 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      stage_for_release:
+        description: Keep this unsigned build in the maintainer-only draft for signing
+        type: boolean
+        default: false
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   build:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -47,9 +53,9 @@ jobs:
           TV_UNSIGNED: '1'
           TV_APK_OUTPUT: ${{ github.workspace }}/outputs/douyin-tv-unsigned.apk
         run: bash work/carplay-tv-hook/build-offline.sh
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: douyin-tv-unsigned
-          path: outputs/douyin-tv-unsigned.apk
-          if-no-files-found: error
-          retention-days: 14
+      - name: Stage the unsigned APK for the maintainer
+        if: github.event_name == 'workflow_dispatch' && inputs.stage_for_release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/release.py upload-build "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" outputs/douyin-tv-unsigned.apk

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Download the original APK from the private release and verify its SHA256."""
+"""Download the original APK from the maintainer-only draft and verify its SHA256."""
 
 import argparse
 import hashlib
@@ -9,6 +9,8 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+
+from release import BUILD_INPUTS, require_build_draft
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,13 +35,18 @@ def main():
         return
 
     if shutil.which('gh') is None:
-        parser.error('Install GitHub CLI and authenticate with access to the private repository.')
+        parser.error('Install GitHub CLI and authenticate as a maintainer with access to the build draft.')
+
+    try:
+        require_build_draft(args.repo)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        parser.error(str(error))
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='base-apk-', dir=destination.parent) as temporary:
         download_dir = Path(temporary)
         subprocess.run([
-            'gh', 'release', 'download', 'build-inputs-tv6.7',
+            'gh', 'release', 'download', BUILD_INPUTS,
             '--repo', args.repo,
             '--pattern', 'Carplay.apk',
             '--dir', str(download_dir),

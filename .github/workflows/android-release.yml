@@ -8,7 +8,7 @@ on:
         type: string
         required: false
       publish:
-        description: Publish the verified private draft
+        description: Publish the verified signed release
         type: boolean
         default: false
       prerelease:
@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   release:
-    if: github.ref == 'refs/heads/main' && github.event.repository.private
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -50,7 +50,7 @@ jobs:
           REQUESTED_TAG: ${{ inputs.tag }}
         run: |
           tag="${REQUESTED_TAG:-$(python3 scripts/release.py tag)}"
-          python3 scripts/release.py verify-release "$tag" --tools "$ANDROID_SDK_ROOT/build-tools/34.0.0"
+          python3 scripts/release.py verify-release "$tag" --tools "$ANDROID_SDK_ROOT/build-tools/34.0.0" --github-output "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - name: Publish the verified draft
         if: inputs.publish
@@ -64,3 +64,10 @@ jobs:
           else
             gh release edit "$TAG" --draft=false --prerelease=false --latest
           fi
+      - name: Remove the consumed staging asset
+        if: inputs.publish
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGED_APK: ${{ steps.draft.outputs.staged_apk }}
+        run: gh release delete-asset build-inputs-tv6.7 "$STAGED_APK" --yes

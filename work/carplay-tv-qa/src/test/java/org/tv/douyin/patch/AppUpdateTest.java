@@ -20,27 +20,30 @@ import static org.junit.Assert.assertTrue;
 public final class AppUpdateTest {
     private static final String TAG = "v6.8.0";
 
-    @Test public void manifestMatchesReleaseAsset() throws Exception {
-        ReleaseFeed release = ReleaseFeed.parse(TAG, apk(), manifest());
+    @Test public void manifestSelectsAFixedVersionedDownload() throws Exception {
+        ReleaseFeed release = ReleaseFeed.parse(manifest());
         assertEquals(9902015, release.versionCode);
         assertEquals("9.9.2002-tv.6.8.0", release.versionName);
-        assertEquals(42, release.assetId);
+        assertEquals("https://github.com/jueming0731/douyin-tv-jueming/releases/download/v6.8.0/douyin-tv.apk",
+                release.downloadUrl());
         assertEquals(100, release.size);
     }
 
     @Test public void publicVersionNameIsIndependentOfAndroidUpgradeCode() throws Exception {
         JSONObject metadata = manifest().put("tag", "v1.0.0")
                 .put("versionName", "1.0.0").put("versionCode", 9902017);
-        ReleaseFeed release = ReleaseFeed.parse("v1.0.0", apk(), metadata);
+        ReleaseFeed release = ReleaseFeed.parse(metadata);
         assertEquals("1.0.0", release.versionName);
         assertEquals(9902017, release.versionCode);
     }
 
-    @Test public void rejectsAssetLengthPackageAndTagMismatches() throws Exception {
-        assertThrows(JSONException.class, () -> ReleaseFeed.parse(TAG, apk(), manifest().put("size", 101)));
-        assertThrows(JSONException.class, () -> ReleaseFeed.parse(TAG, apk(), manifest().put("packageName", "other.app")));
-        assertThrows(JSONException.class, () -> ReleaseFeed.parse("v6.8.1", apk(), manifest()));
-        assertThrows(JSONException.class, () -> ReleaseFeed.parse(TAG, apk(), manifest().put("sha256", "invalid")));
+    @Test public void rejectsUnsafeTagsAndInvalidMetadata() throws Exception {
+        assertThrows(JSONException.class, () -> ReleaseFeed.parse(manifest().put("size", 0)));
+        assertThrows(JSONException.class, () -> ReleaseFeed.parse(manifest().put("size", 129L * 1024 * 1024)));
+        assertThrows(JSONException.class, () -> ReleaseFeed.parse(manifest().put("packageName", "other.app")));
+        assertThrows(JSONException.class, () -> ReleaseFeed.parse(manifest().put("tag", "v6.8.1")));
+        assertThrows(JSONException.class, () -> ReleaseFeed.parse(manifest().put("tag", "../../other")));
+        assertThrows(JSONException.class, () -> ReleaseFeed.parse(manifest().put("sha256", "invalid")));
     }
 
     @Test public void upgradesRequireTheInstalledSigner() {
@@ -57,10 +60,6 @@ public final class AppUpdateTest {
         Uri other = UpdateApkProvider.URI.buildUpon().appendPath("other.apk").build();
         assertThrows(FileNotFoundException.class, () -> provider.openFile(other, "r"));
         assertThrows(FileNotFoundException.class, () -> provider.openFile(UpdateApkProvider.URI, "rw"));
-    }
-
-    private static JSONObject apk() throws JSONException {
-        return new JSONObject().put("id", 42).put("size", 100);
     }
 
     private static JSONObject manifest() throws JSONException {
