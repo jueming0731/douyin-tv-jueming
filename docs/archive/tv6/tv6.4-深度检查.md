@@ -4,7 +4,7 @@
 
 ## 后续授权安装状态
 
-2026-11-02 经用户明确授权，tv6.4 已通过 TCL 多屏互动覆盖安装并启动，版本 `9902011 / 9.9.2002-tv.6.4`；电视实装 APK 的 SHA-256 与本次发布包一致，`am start -W` 返回 `Status ok`，前台 Activity 已确认。未卸载、清理应用数据或执行账号操作，代理值仍为 `null`、未修改；登录保持未单独检查。本次仅验证安装与启动，没有操控播放或完成性能回归。 实装 SHA-256：`98878043f901f65667787436a04901750474b100b4f256ec5c1a4f76f77bee44`。证据：[电视安装核验](../work/carplay-tv-hook/tv6.4-device-check.json)。以下“本地检查”说明保留当时未动电视的边界，安装结果不替代播放验收。
+2026-11-02 经用户明确授权，tv6.4 已通过 TCL 多屏互动覆盖安装并启动，版本 `9902011 / 9.9.2002-tv.6.4`；电视实装 APK 的 SHA-256 与本次发布包一致，`am start -W` 返回 `Status ok`，前台 Activity 已确认。未卸载、清理应用数据或执行账号操作，代理值仍为 `null`、未修改；登录保持未单独检查。本次仅验证安装与启动，没有操控播放或完成性能回归。 实装 SHA-256：`98878043f901f65667787436a04901750474b100b4f256ec5c1a4f76f77bee44`。证据：[电视安装核验](../../../work/carplay-tv-hook/tv6.4-device-check.json)。以下“本地检查”说明保留当时未动电视的边界，安装结果不替代播放验收。
 
 ## 检查范围与验收边界
 
@@ -24,7 +24,7 @@
 
 - 同一 video 对象重新 prepare 时，可能沿用前一播放会话的 `currentReady`，把尚未出首帧的新会话当成已经就绪。
 - 选择自动画质后，补充高画质源的在途请求和队列仍可能继续，产生当前策略用不到的查询。
-- listed 高档源只检查 URL 列表非空，非法 URL 可能被当作可用高档并挡住有效低档源。修复前的确定性失败记录见 [playback-before.txt](../work/carplay-tv-hook/tv6.4-audit/playback-before.txt)。
+- listed 高档源只检查 URL 列表非空，非法 URL 可能被当作可用高档并挡住有效低档源。修复前的确定性失败记录见 [playback-before.txt](../../../work/carplay-tv-hook/tv6.4-audit/playback-before.txt)。
 - 原生 AsyncPlayer 的 position/duration 包装 getter 会向内部线程投递任务并分别等待至多 500ms。底栏刷新顺序读取这两个 getter，播放器线程繁忙时会直接拖慢 UI；这种机制不能仅归因于网络慢。
 
 **修复**
@@ -38,7 +38,7 @@
 
 **验证与限制**
 
-独立播放 fixture 覆盖重 prepare、AUTO 取消、非法源回退、采样时序和旧会话丢弃；底栏 QA 覆盖取消触摸、手势跨会话、未知进度和设置操作。最终结果入口为 [播放审计](../work/carplay-tv-hook/tv6.4-audit/playback.md)及 [统一结果](../work/carplay-tv-hook/quality-research/tv6/test-results.json)。`playback-after.txt` 为追加最后两个 AUTO 回归之前的中途记录，不作为最终计数。
+独立播放 fixture 覆盖重 prepare、AUTO 取消、非法源回退、采样时序和旧会话丢弃；底栏 QA 覆盖取消触摸、手势跨会话、未知进度和设置操作。最终结果入口为 [播放审计](../../../work/carplay-tv-hook/tv6.4-audit/playback.md)及 [统一结果](../../../work/carplay-tv-hook/quality-research/tv6/test-results.json)。`playback-after.txt` 为追加最后两个 AUTO 回归之前的中途记录，不作为最终计数。
 
 本轮没有测量电视上的实际响应提升，也没有证明宽带、CDN 或硬件解码已无瓶颈。暂停/恢复的 `togglePlayback` 和明确切画质的 `applyCurrentQuality` 仍各保留一次准确同步位置读取，不能把进度采样和 seek 修复表述成所有播放器调用均已异步化。
 
@@ -56,7 +56,7 @@
 
 **验证**
 
-覆盖旧 surface detach 后替换、新目标无首帧时保持封面、过期回调无效，以及释放抽屉后不排入用户回焦任务。真实窗口与生命周期证据见 [渲染审计](../work/carplay-tv-hook/tv6.4-audit/rendering.md)和 [模拟器证据目录](../work/carplay-tv-emulator-harness-tv6.4/evidence/final/)。这验证的是所覆盖组件的交接逻辑，不能替代 TCL 实际视频合成与闪屏验收。
+覆盖旧 surface detach 后替换、新目标无首帧时保持封面、过期回调无效，以及释放抽屉后不排入用户回焦任务。真实窗口与生命周期证据见 [渲染审计](../../../work/carplay-tv-hook/tv6.4-audit/rendering.md)和 [模拟器证据目录](../../../work/carplay-tv-emulator-harness-tv6.4/evidence/final/)。这验证的是所覆盖组件的交接逻辑，不能替代 TCL 实际视频合成与闪屏验收。
 
 ## 3. 导航、按键归属和异步回焦
 
@@ -75,7 +75,7 @@
 
 **验证**
 
-覆盖长按关闭、丢 UP 后新 Back/Right/确定、旧 UP 与新手势交错、窗口延迟回焦、用户新输入抢先，以及菜单常驻和导航空闲隐藏。详细源文件、独立验证方法见 [导航审计](../work/carplay-tv-hook/tv6.4-audit/navigation.md)与 [宿主审计](../work/carplay-tv-hook/tv6.4-audit/host.md)。新增场景在旧实现上的失败证据见 [host-before.log](../work/carplay-tv-hook/tv6.4-audit/host-before.log)，修复后定向回归见 [host-final.log](../work/carplay-tv-hook/tv6.4-audit/host-final.log)；触摸淡出边界见 [playerbar-final.log](../work/carplay-tv-hook/tv6.4-audit/playerbar-final.log)。
+覆盖长按关闭、丢 UP 后新 Back/Right/确定、旧 UP 与新手势交错、窗口延迟回焦、用户新输入抢先，以及菜单常驻和导航空闲隐藏。详细源文件、独立验证方法见 [导航审计](../../../work/carplay-tv-hook/tv6.4-audit/navigation.md)与 [宿主审计](../../../work/carplay-tv-hook/tv6.4-audit/host.md)。新增场景在旧实现上的失败证据见 [host-before.log](../../../work/carplay-tv-hook/tv6.4-audit/host-before.log)，修复后定向回归见 [host-final.log](../../../work/carplay-tv-hook/tv6.4-audit/host-final.log)；触摸淡出边界见 [playerbar-final.log](../../../work/carplay-tv-hook/tv6.4-audit/playerbar-final.log)。
 
 ## 4. 布局、原生内容与观看历史
 
@@ -111,17 +111,17 @@
 
 ## 最终验证与产物
 
-- UI：**41 套/325 项**，失败、错误、跳过均为 **0**，见 [qa-summary.json](../work/carplay-tv-qa/build/qa-summary.json)。报告中的 `target_apk_sha256` 指原车机基底，当前发布 APK 校验值以本节为准；报告另记录本轮生产扩展源码和测试源码哈希。
-- 画质与预载：**634 项编号检查**，其中 resolver 292、原生 gate/cache/visibility 37、Transition/AutoAdvance 44；另有混合流及 NO_COOKIES 静态约束。见 [test-results.json](../work/carplay-tv-hook/quality-research/tv6/test-results.json)和 [tv6.4-run.log](../work/carplay-tv-hook/quality-research/tv6/tv6.4-run.log)。
-- 生产 APK：[抖音tv版 for 决明-tv6.4.apk](../outputs/抖音tv版%20for%20决明-tv6.4.apk)，`versionCode=9902011`，`versionName=9.9.2002-tv.6.4`，构建和签名验证通过。
+- UI：**41 套/325 项**，失败、错误、跳过均为 **0**，见 [qa-summary.json](../../../work/carplay-tv-qa/build/qa-summary.json)。报告中的 `target_apk_sha256` 指原车机基底，当前发布 APK 校验值以本节为准；报告另记录本轮生产扩展源码和测试源码哈希。
+- 画质与预载：**634 项编号检查**，其中 resolver 292、原生 gate/cache/visibility 37、Transition/AutoAdvance 44；另有混合流及 NO_COOKIES 静态约束。见 [test-results.json](../../../work/carplay-tv-hook/quality-research/tv6/test-results.json)和 [tv6.4-run.log](../../../work/carplay-tv-hook/quality-research/tv6/tv6.4-run.log)。
+- 生产 APK：[抖音tv版 for 决明-tv6.4.apk](../../../outputs/%E6%8A%96%E9%9F%B3tv%E7%89%88%20for%20%E5%86%B3%E6%98%8E-tv6.4.apk)，`versionCode=9902011`，`versionName=9.9.2002-tv.6.4`，构建和签名验证通过。
 - APK SHA-256：`98878043f901f65667787436a04901750474b100b4f256ec5c1a4f76f77bee44`。
 
 最终组件 harness `1.3-test / 4` 的 10 份直接编译生产源码哈希与最终工作区一致，已安装 harness APK 的哈希与构建产物一致。TextureView 和 SurfaceView 各验证正常触摸只 seek 一次、CANCEL 后 UP 不 seek、底栏淡出期间仍可见的旧 UP 不 seek；最终针对性检查组均通过。
 
 此前压力构建保留 40 次导航动画打断、24 次评论开关、同 model 换 surface、后台暂停/位置恢复、Activity 重建与显式退出证据。它与最终组件 APK 仅差 `PlayerBar.exitFocus` 取消触摸这一行，另外 9 份生产类相同；最终构建重测该改动涉及的两种 renderer 手势，不把此前压力矩阵说成全部在最终包重跑。初轮发现并修复的 harness 自身后台位置恢复问题单列为 fixture 问题，不计作生产缺陷。
 
-[最终运行报告](../work/carplay-tv-emulator-harness-tv6.4/evidence/runtime-report.json)记录环境为 Google APIs **phone** Android 30 ARM64，1920×1080、240dpi、SwiftShader；`tv_1080p` 仅是硬件 profile。10 份生产 UI 类直接编译，但 NativeActions、CommentActions、QualityPolicy/PlaybackSnapshot 与 pager 为本地 fixture。没有运行完整 ARM32 车机包，没有运行其原生 TT/Exo、ViewPager2 或线上媒体服务；生产异步采样的行为由离线 fixture 和契约检查验证，不能宣称已经在该模拟器中运行原 AsyncPlayer。
+[最终运行报告](../../../work/carplay-tv-emulator-harness-tv6.4/evidence/runtime-report.json)记录环境为 Google APIs **phone** Android 30 ARM64，1920×1080、240dpi、SwiftShader；`tv_1080p` 仅是硬件 profile。10 份生产 UI 类直接编译，但 NativeActions、CommentActions、QualityPolicy/PlaybackSnapshot 与 pager 为本地 fixture。没有运行完整 ARM32 车机包，没有运行其原生 TT/Exo、ViewPager2 或线上媒体服务；生产异步采样的行为由离线 fixture 和契约检查验证，不能宣称已经在该模拟器中运行原 AsyncPlayer。
 
 采集的应用日志未出现 FATAL/ANR/媒体准备错误；宿主 SwiftShader 仍记录 424 行 ColorBuffer 相关错误，报告保留该证据，不声明系统日志零错误。退出后的稳定对象观察为 Views/ViewRootImpl/Activities 均 0，只说明这次有限观察，不等于完整内存泄漏或硬件性能测试。模拟器已关闭，AVD 保留。
 
-本地交付阶段未触发电视安装；后续用户授权的覆盖安装与启动已单独核验。继续进行受控电视实测时，再验证实际分辨率与源选择、连续切换闪屏、首帧及缓存命中、登录/评论返回、同一视频重新起播、导航恢复与长按边界。历史 tv6.3 证据仍见 [tv6.3 播放排查](tv6.3-播放排查.md)、[冻结 UI 报告](../outputs/tv6.3-原生回归.json)和 [发布检查](../outputs/tv6.3-发布检查.json)。
+本地交付阶段未触发电视安装；后续用户授权的覆盖安装与启动已单独核验。继续进行受控电视实测时，再验证实际分辨率与源选择、连续切换闪屏、首帧及缓存命中、登录/评论返回、同一视频重新起播、导航恢复与长按边界。历史 tv6.3 证据仍见 [tv6.3 播放排查](tv6.3-播放排查.md)、[冻结 UI 报告](../../../outputs/tv6.3-原生回归.json)和 [发布检查](../../../outputs/tv6.3-发布检查.json)。

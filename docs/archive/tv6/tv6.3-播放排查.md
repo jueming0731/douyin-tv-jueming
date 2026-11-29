@@ -25,11 +25,11 @@
 - **短视频专用底栏**：仅当前可见的短视频播放页及短视频详情允许打开。直播页、发现/个人网格和历史列表交回原生菜单规则；不能因后台保留短视频 pager 而误显示点赞、进度或画质信息。离开短视频播放页时关闭已打开的底栏。
 - **真实窗口按键归属**：模拟器发现 CommentDrawer 的 Dialog 吞掉 UP 后，旧按键保护会误吞下一次新 Back。现按 key/downTime 区分按键序列，ExitConfirmation 同模式一并修复，新增 6 项 QA 已纳入最终 UI 总数。harness 1.2 的 TextureView/SurfaceView 场景都通过“评论关闭 → 第一次新 Back 关底栏 → 第二次新 Back 开导航”。
 
-交互留痕见 [电视端交互设计](电视端交互设计.md)，视觉检查状态见 [design-qa.md](../design-qa.md)。
+交互留痕见 [电视端交互设计](../../电视端交互设计.md)，视觉检查状态见 [design-qa.md](原生界面验收记录.md)。
 
 ## 验证结果与约束
 
-生产 APK 构建及签名验证通过，SHA-256 为 `f05c2482ceba7d606b97049a6d7d4702f3726e43b42f691e4564abdaee2d9399`。[UI 报告](../outputs/tv6.3-原生回归.json)记录 39 套/295 项通过、0 失败/错误/跳过；[画质结果](../outputs/tv6.3-发布检查.json)记录 546 项编号检查通过。下列为已覆盖的检查范围及仍需区分的实机边界。
+生产 APK 构建及签名验证通过，SHA-256 为 `f05c2482ceba7d606b97049a6d7d4702f3726e43b42f691e4564abdaee2d9399`。[UI 报告](../../../outputs/tv6.3-原生回归.json)记录 39 套/295 项通过、0 失败/错误/跳过；[画质结果](../../../outputs/tv6.3-发布检查.json)记录 546 项编号检查通过。下列为已覆盖的检查范围及仍需区分的实机边界。
 
 - 测试旧播放器回调、同尺寸连续视频、原生 Exo/TT 分支和预载实际启动。
 - 测试封面重绑、切换中再次切换、延迟回调、退出/销毁与焦点切换；不得出现永久封面或第二播放器。
@@ -38,4 +38,4 @@
 - 测试社交列的隐藏占位、实际可见边界、底栏显隐、导航/评论变换；测试直播和各列表页不能打开短视频底栏，短视频详情仍可打开。
 - 记录真实首帧回调耗时，区分播放器起播与“按键到出画面”的总耗时。离线通过不等于电视首帧或闪屏已通过。
 - 当前模拟器已启动，`wm size=1920×1080`、density 为 **240dpi**、架构为 **ARM64**。AVD 使用 `tv_1080p` 硬件 profile，基础镜像实际是 Google APIs phone，`Configuration` 不含 `television`，`ro.build.characteristics=emulator`；不能据硬件 profile 名称声称完整 Android TV 系统通过。
-- 原 tv6.3 APK 在该模拟器安装返回 **`INSTALL_FAILED_NO_MATCHING_ABIS`**。独立 harness 1.2 真实窗口核对通过，导航自动隐藏测得 **4502ms**；日志及产物信息见 [运行报告](../work/carplay-tv-emulator-harness/evidence/runtime-report.json)。测试完成后关闭模拟器释放资源，保留 AVD。harness 只能核对所覆盖的布局与操作路径，不能替代原 **ARM32 整包**测试，也不能代表 TCL 硬件解码、网络播放或表面合成表现。tv6.3 尚未安装电视，不写入实机通过结论。
+- 原 tv6.3 APK 在该模拟器安装返回 **`INSTALL_FAILED_NO_MATCHING_ABIS`**。独立 harness 1.2 真实窗口核对通过，导航自动隐藏测得 **4502ms**；日志及产物信息见 [运行报告](../../../work/carplay-tv-emulator-harness/evidence/runtime-report.json)。测试完成后关闭模拟器释放资源，保留 AVD。harness 只能核对所覆盖的布局与操作路径，不能替代原 **ARM32 整包**测试，也不能代表 TCL 硬件解码、网络播放或表面合成表现。tv6.3 尚未安装电视，不写入实机通过结论。

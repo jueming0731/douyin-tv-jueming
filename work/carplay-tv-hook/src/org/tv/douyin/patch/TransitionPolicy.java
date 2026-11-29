@@ -116,14 +116,8 @@ public final class TransitionPolicy {
     private static long textureFrame(View view){Long count=textureFrames.get(view);return count==null?0:count;}
 
     /** Call from TV remote switching, instead of f(index,false). Original prefetch/bind callbacks remain in use. */
-    public static boolean movePager(View pager, int index) { return movePager(pager, index, true); }
-    /** Instant selection for in-process dual playback: the next frame is already decoded behind the pager. */
-    public static boolean movePager(View pager, int index, boolean smooth) {
+    public static boolean movePager(View pager, int index) {
         if (pager == null || index < 0) return false;
-        if (!smooth) {
-            try { pager.getClass().getMethod("f", int.class, boolean.class).invoke(pager, index, false); return true; }
-            catch (ReflectiveOperationException | RuntimeException ignored) { return false; }
-        }
         OutgoingCover outgoing = null;
         try {
             outgoing = protectOutgoing(pager, index);

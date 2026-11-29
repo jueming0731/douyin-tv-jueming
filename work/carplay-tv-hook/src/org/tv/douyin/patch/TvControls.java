@@ -1420,7 +1420,6 @@ public final class TvControls implements TvUi.Host {
             if (next >= count) { hint(count == 0 ? ChannelDirectory.EMPTY_HINT : "正在加载更多"); return; }
             long sequence = ++switchSequence, started = SystemClock.uptimeMillis();
             Log.i(TAG, "remoteSwitch=begin seq=" + sequence + " from=" + now + " to=" + next + " eventAgeMs=" + Math.max(0, started - eventTime));
-            // Dual playback keeps the native slide: both videos follow their pages, handoff on settle.
             if (!TransitionPolicy.movePager(pager, next)) { hint("这个页面暂时不能切换视频"); return; }
             Log.i(TAG, "page=" + next + " total=" + count + " animated=true");
             Log.i(TAG, "remoteSwitch=dispatched seq=" + sequence + " pagerCallMs=" + Math.max(0, SystemClock.uptimeMillis() - started));

@@ -10,7 +10,7 @@ tv6.5 的现有电视日志显示媒体 HTTP 403 后，原生播放重定向失�
 
 进一步对同一个新鲜公开补源、同一个精确 URL 做对照：无 Referer 返回 403，仅增加公开 `Referer: https://www.douyin.com/` 返回 206。说明本次问题还包含缺失的媒体请求上下文，不能只靠换备用地址。tv6.6 已为有明确补源身份的媒体请求补齐此字段；不复制浏览器 Cookie、不改签名或 URL，不改变原生登录和账号请求。
 
-详见 [参考实现与网页接口评估](参考实现与网页接口评估.md)和 [恢复审计](../work/carplay-tv-hook/tv6.6-audit/native-recovery.md)。原有安全接口明确拒绝仍生效；本版不会把真正私密作品变成可播放作品。
+详见 [参考实现与网页接口评估](../research/参考实现与网页接口评估.md)和 [恢复审计](../../../work/carplay-tv-hook/tv6.6-audit/native-recovery.md)。原有安全接口明确拒绝仍生效；本版不会把真正私密作品变成可播放作品。
 
 ## 最终行为
 
@@ -32,18 +32,18 @@ tv6.5 的现有电视日志显示媒体 HTTP 403 后，原生播放重定向失�
 - 当前 UI/转场组件：1920×1080、240dpi 模拟器上 11 项检查通过；使用真实 Android MediaPlayer 和窗口，验证实际 draw、Surface 更换/销毁和视口恢复。
 - 完整生产 APK 已构建、验签、核对版本和 DEX 容量；当前仍含 62 个 ARM32 原生库。ARM64 模拟器不能安装运行该完整车机包，已实际遇到 ABI 不匹配。组件通过不等于完整应用、原 TT/Exo 或 TCL 性能通过。
 
-本地源码、测试输入与已运行 harness 的哈希已独立复核一致。[最新网络报告](../work/carplay-tv-emulator-harness-tv6.6-network/evidence/network-runtime-03/network-report.json)、[请求头审查](../work/carplay-tv-hook/tv6.6-audit/public-media-headers-review.md)、[选源和预检审计](../work/carplay-tv-hook/tv6.6-audit/source-recovery.md)及 `outputs/tv6.6-发布检查.json` 保留范围和限制。
+本地源码、测试输入与已运行 harness 的哈希已独立复核一致。[最新网络报告](../../../work/carplay-tv-emulator-harness-tv6.6-network/evidence/network-runtime-03/network-report.json)、[请求头审查](../../../work/carplay-tv-hook/tv6.6-audit/public-media-headers-review.md)、[选源和预检审计](../../../work/carplay-tv-hook/tv6.6-audit/source-recovery.md)及 `outputs/tv6.6-发布检查.json` 保留范围和限制。
 
 ## 电视 SoC 的解码选择
 
 保存的电视信息为 MT5879 平台、Android 11/API 30、armeabi-v7a。本版在既有分辨率优先策略下，对 API 29+ 候选同时要求硬件加速且非软件解码，并检查对齐后的尺寸、已知帧率和码率范围；同分辨率 AVC/HEVC 按可支持能力筛选，不能只因 HEVC 压缩率高就强用。
 
-源未给出的 profile/level、位深、HDR 和 FPS 不编造；设备最终实际 decoder、吞吐和掉帧尚未在电视确认。自动档/无候选的原生委托与 TT/Exo 解码器选择仍有原行为，不能声称已经强制所有播放走硬解。详见 [解码策略边界](../work/carplay-tv-hook/tv6.6-audit/tv-decoder-policy.md)。
+源未给出的 profile/level、位深、HDR 和 FPS 不编造；设备最终实际 decoder、吞吐和掉帧尚未在电视确认。自动档/无候选的原生委托与 TT/Exo 解码器选择仍有原行为，不能声称已经强制所有播放走硬解。详见 [解码策略边界](../../../work/carplay-tv-hook/tv6.6-audit/tv-decoder-policy.md)。
 
 ## 网页研究的修正结论
 
 用户已登录的 Chrome 推荐接口实测 HTTP 200，一批 8 条；响应有内容状态、多档码率及同档备用 URL。**智能模式的实际尺寸和当次响应中已观察到的档位都不能直接当作作品最高可用清晰度。**追加同视频对照已确认：智能 1920×1080，手选 2K 实际 2560×1440，手选 1080P 实际 1920×1080；测试后恢复原智能设置。
 
-这些网页结果尚未接入本版 APK，也不能证明电视硬件一定能播放相同档位。未导出账号 Cookie、签名、Token 或完整响应；调研临时标签页已经关闭。[脱敏记录](../work/reference-douyin-desktop/public-web/logged-in-chrome-observation.json)保留请求字段名及对照数据。
+这些网页结果尚未接入本版 APK，也不能证明电视硬件一定能播放相同档位。未导出账号 Cookie、签名、Token 或完整响应；调研临时标签页已经关闭。[脱敏记录](../../../work/reference-douyin-desktop/public-web/logged-in-chrome-observation.json)保留请求字段名及对照数据。
 
 独立原生 MediaPlayer 两次实际解码网页 2K 源至 2560×1440，第二次首帧 1042ms；模拟器使用 HEVC 软解且明显掉帧，不能代表电视流畅度。标准 3840×2160 的 4K 尚未确认；网页推荐会话、自动获取 2K 档位尚未接入生产 APK。临时源配置已删除，不将带签名的临时 URL 写进 APK 或源码包。
